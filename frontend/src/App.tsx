@@ -28,6 +28,7 @@ function Header() {
           <span className="brand-tag">Search investigation</span>
         </div>
         <div className="top-right">
+          <span className="spend-chip hidden" id="spend-chip" />
           <span className="scope-chip" id="scope-chip" title="Client bound to this session" />
           <details className="settings" id="settings">
             <summary><Settings2 className="icon" aria-hidden /> Settings</summary>

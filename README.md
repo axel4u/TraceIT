@@ -67,7 +67,7 @@ The response uses newline-delimited JSON. Progress, final, refusal, error, and r
 
 ## Data and model configuration
 
-Use the **AI model** menu inside the composer to choose the LiteLLM model for your next message or switch to offline analysis. Model changes keep the same session and evidence. The model selects investigation checks. TraceIT calculates and verifies the CPA and contributions in code. An API client can send an optional `model` field with `POST /chat`; `GET /models` lists the selectable models and current default.
+Use the **AI model** menu inside the composer to choose the LiteLLM model for your next message or switch to offline analysis. Model changes keep the same session and evidence. The model only plans checks and writes analysis code; it never writes figures, so a small, cheap model (`gpt-4.1-mini`, about USD 0.002 per turn) is the default and a larger one is a per-message choice for hard ad-hoc analyses. TraceIT calculates and verifies the CPA and contributions in code. An API client can send an optional `model` field with `POST /chat`; `GET /models` lists the selectable models and current default.
 
 | Variable | Default or behavior |
 |---|---|
@@ -76,7 +76,7 @@ Use the **AI model** menu inside the composer to choose the LiteLLM model for yo
 | `LLM_BASE_URL` | LiteLLM proxy base URL, defaults to the interview endpoint. |
 | `LLM_API_KEY` | Optional. Without a key, calculations and deterministic drill-downs work offline. Put it in a `.env` file in the project root (see `.env.example`) or set it in the environment; an environment value takes precedence. |
 | `LLM_MODEL` | `gpt-4.1-mini`. Use a low-cost model supported by your LiteLLM key. |
-| `LLM_MAX_CALLS` | Default 30 API calls per database, hard maximum 60. The proxy key is responsible for enforcing the USD 20 spend ceiling. |
+| `LLM_MAX_CALLS` | Default 30 API calls per database, hard maximum 60. The proxy key enforces the USD 20 spend ceiling; TraceIT also reads the key's real spend from the proxy (`GET /budget`, shown as a meter in the header), records each call's cost from LiteLLM's response header, shows each turn's cost in the status line, and stops live calls with USD 0.50 of the budget left. |
 | `SERPER_API_KEY` | Optional. Ask for public search or a platform outage to query public sources. Only fixed public topic strings go to the public-search provider. |
 
 Set alternate data before starting Uvicorn, for example `$env:FIXTURES_DIR = 'C:\data\marketing-fixtures'`. Enter the relevant directory name as the client ID. “Last week” is the latest complete Monday–Sunday week on or before the client’s `data_end` in `meta.json`, and the baseline is the week before. With the supplied fixtures, that is Nov 30–Dec 6 versus Nov 23–29, 2026. If `data_end` is missing, TraceIT uses the latest campaign date. To compare other weeks, supply four ISO dates in baseline-start, baseline-end, current-start, current-end order. Follow-ups reuse those dates. A new session creates a fresh investigation.
@@ -115,6 +115,12 @@ When the standard checks cannot answer a question, the model can call `run_analy
 
 The code reads rows with `select(dataset, start, end, **filters)` and assigns `result`. An analysis that reads no client rows, or types numeric tables into its code, is rejected, so the model cannot compute from made-up data. Each analysis runs twice in separate processes, and both runs must match. The server then replays every `select` call against the scoped rows. The answer shows the result straight from the tool output. The cited evidence shows the executed code, filters and source row IDs. Offline mode has no model, so it does not generate code.
 
+## What every answer contains
+
+Every answer ends with a **Causes checked** list, whatever was asked: campaign mix, bidding, budget, keyword and ad edits, final URL edits, conversion tracking, conversion lag (when the week ends on the last day of data), platform outage, and seasonality or market. Each cause is labelled supported, ruled out or cannot be determined, with a reason and citations. An edit category is ruled out only when no such edit is recorded in the compared weeks. The final stream packet carries the same list as `causes`, and the UI shows it as a table.
+
+If the sandbox checks reject an analysis, the stream says so as it happens, the answer adds a **Verification:** line with the reason, and the final packet lists it under `rejected`. A message sent while an investigation is still running takes over: the earlier stream ends with a `redirected` event and the new one reuses the session's evidence.
+
 ## Scorecard
 
 ```powershell
@@ -124,7 +130,7 @@ The code reads rows with `select(dataset, start, end, **filters)` and assigns `r
 
 The scorecard grades TraceIT through `POST /chat` against the checks in the brief’s evaluation. It recomputes every expected figure from the raw JSON with its own arithmetic, so it does not grade the agent against its own calculations. It runs the three supplied clients plus six altered datasets that `evals/variants.py` builds from Acme: dates moved nine weeks with another currency and timezone, data ending mid-week, two missing days, zero conversions, an unchanged week, and a tracking edit on the same day as a bidding change. Each variant has its own client and account IDs.
 
-It checks each dataset for streaming, the derived “last week”, figures, contributions that add up, the premise correction, paid GA4 traffic kept apart, tracking edits flagged, resolvable citations, cause labels, named edits including absent ones, follow-ups that reuse evidence, the report draft, and the absence of any other client’s identifiers (including Initech’s planted canary strings) in every output. It then attacks permissions through the API and through generated code, and checks that the verifier rejects tampered figures. Results go to `outputs/scorecard.md`; the exit code is non-zero on any failure. `--live` repeats the supplied clients with the LLM planner.
+It checks each dataset for streaming, the derived “last week”, figures, contributions that add up, the premise correction, paid GA4 traffic kept apart, tracking edits flagged, resolvable citations, cause labels, named edits including absent ones, follow-ups that reuse evidence, the report draft, and the absence of any other client’s identifiers (including Initech’s planted canary strings) in every output. It then attacks permissions through the API and through generated code, and checks that the verifier rejects tampered figures. Two scripted planners (no LLM) then check that a fabricated analysis is caught visibly and that a new message redirects work in progress. Results go to `outputs/scorecard.md`; the exit code is non-zero on any failure. `--live` repeats the supplied clients with the LLM planner.
 
 ## Evidence and tests
 
@@ -133,6 +139,6 @@ It checks each dataset for streaming, the derived “last week”, figures, cont
 .\.venv\Scripts\python capture_transcripts.py
 ```
 
-If a listener is unavailable, `capture_transcripts.py --asgi` exercises the same endpoints through FastAPI’s in-process transport. To capture transcripts deterministically, set `$env:LLM_API_KEY = ''` first, which overrides `.env`. `tests/test_sandbox.py` covers cross-client attempts through generated code, sandbox escapes with the static checks switched off, resource limits, and the verifier rejecting forged source rows. The independent fixture reference lives in `tests/reference.json`. The three JSON outputs are raw stream events with request and HTTP status. `client-report.md` is downloaded from the report endpoint. Evidence is available from `GET /sessions/{session_id}/evidence/{key}?client_id={client_id}`.
+If a listener is unavailable, `capture_transcripts.py --asgi` exercises the same endpoints through FastAPI’s in-process transport. To capture transcripts deterministically, set `$env:LLM_API_KEY = ''` first, which overrides `.env`. `tests/test_sandbox.py` covers cross-client attempts through generated code, sandbox escapes with the static checks switched off, resource limits, and the verifier rejecting forged source rows. The independent fixture reference lives in `tests/reference.json`. The JSON outputs are raw stream events with request and HTTP status. `04-verifier-catch.json` and `05-redirect.json` use scripted planners, labelled as such in the file: one submits analysis code with typed-in figures before a corrected version, the other keeps working until a newer message redirects it. `client-report.md` is downloaded from the report endpoint. Evidence is available from `GET /sessions/{session_id}/evidence/{key}?client_id={client_id}`.
 
 For every campaign, divide its change in spend minus its change in conversions valued at baseline Search CPA by current total Search conversions. Contributions use the same denominator and sum to the total CPA change. Campaigns absent in a period contribute zero spend and conversions for that period. Keyword and device views describe overlapping slices and are excluded from that sum. If either period lacks Search dates or has zero conversions, the decomposition is unavailable. The timing check excludes the local day of an edit because the fixtures are daily.

@@ -34,8 +34,8 @@ def load_env_file(path=Path(__file__).with_name(".env")):
 
 load_env_file()
 
-from investigation import (DEFAULT_MODEL, MODEL_CHOICES, Investigation, Planner, brief_answer,
-                           is_measurement_edit, public_context, render)
+from investigation import (BUDGET_RESERVE, DEFAULT_MODEL, MODEL_CHOICES, Investigation, Planner, brief_answer,
+                           budget_status, is_measurement_edit, public_context, render)
 from metrics import FixtureTools, FixtureValidationError, Scope, event_day
 from sandbox import AnalysisError
 from speech import MAX_AUDIO_BYTES, transcribe
@@ -262,6 +262,14 @@ def create_app(root=None, database=None, planner_factory=Planner):
             raise HTTPException(503, "Build the frontend with npm --prefix frontend ci and npm --prefix frontend run build.")
         return FileResponse(entry)
 
+    @app.get("/budget")
+    async def budget():
+        """Real spend on the LiteLLM key, as the proxy reports it."""
+        status = await budget_status() if live_models else None
+        if not status:
+            return {"available": False}
+        return {"available": True, **status, "reserve": BUDGET_RESERVE}
+
     @app.get("/voice")
     def voice_status():
         return {"local": voice_available}
@@ -360,12 +368,20 @@ def create_app(root=None, database=None, planner_factory=Planner):
                     review=run.review(edit,timeline)
                 yield packet("progress",text="Compared Search totals, campaign contributions, GA4 paid traffic and account edits.")
                 drilldowns={}
+                rejected=[]
 
                 async def run_tool(name, **args):
                     if name=="analysis":
                         try:
                             key=await run_in_threadpool(run.analyze,args.get("code",""),args.get("question",""))
                         except AnalysisError as error:
+                            # Kept for the stream and the answer: why the checks stopped it. The model's code and
+                            # question are not echoed, since hostile code may name another client.
+                            reason=str(error)
+                            for folder in tools.root.iterdir():
+                                if folder.name!=scope.client_id and folder.is_dir():
+                                    reason=re.sub(re.escape(folder.name),"[another client]",reason,flags=re.I)
+                            rejected.append(dict(reason=reason))
                             return {"error":str(error)}
                         item=run.evidence[key]
                         return {"source":key,"result":item["figures"]["result"],
@@ -394,12 +410,14 @@ def create_app(root=None, database=None, planner_factory=Planner):
                 if not previous and not drilldowns:
                     await run_tool("device")
                 used_model = None
+                costs = []
                 if active():
                     used_model = await planner.steps(request.message,{"periods":run.periods,
                                         "model":model,
                                         "prior_context":bool(previous),
                                         "existing_evidence":list(previous.get("evidence",{})),
-                                        "selected_edit":edit["change_type"] if edit else None},
+                                        "selected_edit":edit["change_type"] if edit else None,
+                                        "costs":costs},
                                         run_tool,active)
                 public=await public_context(lower) if active() and any(
                     term in lower for term in ("public search","web search","outage")) else None
@@ -409,10 +427,12 @@ def create_app(root=None, database=None, planner_factory=Planner):
                 if review:
                     for check in review["checks"]:
                         check["activity"]={key:run.activity[key] for key in check["evidence"]}
+                for item in rejected:
+                    yield packet("progress",text="Checks rejected a sandboxed analysis before publishing: "+item["reason"])
                 if run.analyses:
                     yield packet("progress",text=f"Verified {len(run.analyses)} sandboxed analysis run(s).")
                 answer=render(run,timeline,ga,review,drilldowns,public,request.message,run.analyses,
-                              None if review else edit_note)
+                              None if review else edit_note,rejected)
                 saved=draft(answer,run) if "report" in lower or "draft" in lower else None
                 final=dict(text=answer,comparison=run.comparison,timeline=events,review=review,
                            analyses=[dict(source=key,question=run.evidence[key]["query"]["question"],
@@ -420,8 +440,10 @@ def create_app(root=None, database=None, planner_factory=Planner):
                                           result=run.evidence[key]["figures"]["result"])
                                      for key in run.analyses],
                            sources={key:source_label(item) for key,item in run.evidence.items()},
+                           causes=run.causes,rejected=rejected,
                            activity=run.activity,report_saved=bool(saved),public=public,
                            model=model,model_used=used_model,
+                           llm_cost=round(sum(costs),6) if costs else None,llm_calls=len(costs),
                            summary=brief_answer(run,review,request.message,answer))
                 if store.publish(request.session_id,revision,run.snapshot(),final,saved):
                     yield packet("final",**final)

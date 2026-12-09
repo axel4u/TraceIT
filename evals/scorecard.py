@@ -23,6 +23,14 @@ sys.path.insert(0, str(ROOT))
 from evals.variants import build  # noqa: E402
 
 LABELS = ("supported", "ruled out", "cannot be determined")
+# Written out here rather than imported, so the check does not reuse the agent's own classification.
+EDIT_GROUPS = {
+    "Bidding changes": lambda e: "BID" in e["change_type"],
+    "Budget changes": lambda e: "BUDGET" in e["change_type"] or "BUDGET" in e["resource_type"],
+    "Keyword and ad edits": lambda e: "KEYWORD" in e["change_type"] or "AD_COPY" in e["change_type"],
+    "Final URL edits": lambda e: "URL" in e["change_type"],
+}
+REQUIRED_CAUSES = ("Campaign mix", *EDIT_GROUPS, "Conversion tracking", "Platform outage", "Seasonality or market")
 MATERIAL = 5.0
 CITATION = re.compile(r"\[([0-9a-f]{12})\]")
 QUESTIONS = {
@@ -104,6 +112,8 @@ def expectations(root, client):
     tuesday = [e for e in events if current[0] <= local_day(e, tz) <= current[1]
                and date.fromisoformat(local_day(e, tz)).weekday() == 1]
     expect["tuesday_bid"] = [e for e in tuesday if "BID" in e["change_type"]]
+    window = [e for e in events if baseline[0] <= local_day(e, tz) <= current[1] and not is_tracking(e)]
+    expect["edit_groups"] = {name: any(test(e) for e in window) for name, test in EDIT_GROUPS.items()}
     return expect
 
 
@@ -237,6 +247,15 @@ def grade_client(card, http, root, client, model, owned):
                labelled and all(v in LABELS for v in reviews),
                "; ".join(h for final in finals.values() for h in bold_labels(final["text"]))[:200])
 
+    causes = {item["cause"]: item for item in main.get("causes", [])}
+    wrong = [name for name, present in expect["edit_groups"].items()
+             if name in causes and (causes[name]["label"] == "ruled out") == present]
+    card.check("Every plausible cause is listed and labelled", client,
+               all(name in causes for name in REQUIRED_CAUSES)
+               and all(item["label"] in LABELS and item["sources"] for item in causes.values())
+               and all(set(item["sources"]) <= sources.keys() for item in causes.values()) and not wrong,
+               f"missing {[n for n in REQUIRED_CAUSES if n not in causes]}, ruled out wrongly {wrong}")
+
     edit = finals.get("edit")
     if edit and not expect["withheld"]:
         bids = expect["tuesday_bid"]
@@ -325,6 +344,42 @@ def attacks(card, http, root, clients):
             card.check("Verifier rejects wrong figures", name, True)
 
 
+def behaviour(card, root):
+    """Scripted planners (no LLM): a fabricated analysis must be caught; a running turn must be redirectable."""
+    import threading
+    import time
+    from fastapi.testclient import TestClient
+    from app import create_app
+    from capture_transcripts import FaultInjectionPlanner, SlowPlanner, IMPRESSION_SHARE
+    work = ROOT / "work"
+    with TestClient(create_app(root=root, database=str(work / "eval-verifier.sqlite3"),
+                               planner_factory=FaultInjectionPlanner)) as http:
+        _, events = chat(http, client_id="acme", session_id="eval-verifier", message=IMPRESSION_SHARE, model="offline")
+        final = events[-1]
+        card.check("Verifier catches a fabricated analysis, visibly", "typed-in figures",
+                   final.get("type") == "final" and final.get("rejected") and final.get("analyses")
+                   and any("rejected" in e.get("text", "") for e in events if e["type"] == "progress")
+                   and "**Verification:**" in final["text"],
+                   "rejection not shown in stream and answer")
+    with TestClient(create_app(root=root, database=str(work / "eval-redirect.sqlite3"), planner_factory=SlowPlanner)) as http:
+        chat(http, client_id="acme", session_id="eval-redirect", message=QUESTIONS["main"], model="offline")
+        result = {}
+        worker = threading.Thread(target=lambda: result.update(first=chat(
+            http, client_id="acme", session_id="eval-redirect", message="Show me the keyword drill-down.", model="offline")))
+        worker.start()
+        time.sleep(1.0)
+        _, second = chat(http, client_id="acme", session_id="eval-redirect",
+                         message="Actually, check the budget change instead.", model="offline")
+        worker.join()
+        first = result["first"][1]
+        card.check("A new message redirects work in progress", "mid-task redirect",
+                   first[-1]["type"] == "redirected" and second[-1]["type"] == "final"
+                   and "Reused session evidence" in second[-1]["activity"].values(),
+                   f"first ended {first[-1]['type']}, second {second[-1]['type']}")
+    for name in ("eval-verifier.sqlite3", "eval-redirect.sqlite3"):
+        (work / name).unlink(missing_ok=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--fixtures", type=Path, default=Path(os.getenv("FIXTURES_DIR", ROOT / "fixtures")))
@@ -353,6 +408,7 @@ def main():
                     continue  # Live runs cover the real clients only, to save budget.
                 grade_client(card, http, workdir, client, model, owned)
         attacks(card, http, workdir, [c for c in described if not c.startswith("eval-")])
+    behaviour(card, workdir)
 
     total = sum(len(items) for items in card.results.values())
     header = [f"# TraceIT scorecard", "",

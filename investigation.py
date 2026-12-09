@@ -74,7 +74,7 @@ def is_measurement_edit(event):
 def describe_edit(event, timezone):
     label = EDIT_LABELS.get(event["change_type"], event["change_type"].lower().replace("_", " "))
     old, new = (event.get("old_value") or "").strip(), (event.get("new_value") or "").strip()
-    values = f" ({old} → {new})" if old or new else ""
+    values = f" ({old} → {new})" if old and new else f" ({old or new})" if old or new else ""
     return f"{label} on {event['resource_name']}{values}, {event_day(event, timezone)}"
 
 
@@ -178,6 +178,7 @@ class Investigation:
         self.activity = {}
         self.comparison = None
         self.analyses = []
+        self.causes = []
         self._analysis_inputs = None
 
     def default_periods(self):
@@ -316,6 +317,41 @@ class Investigation:
                     comparison=self.comparison)
 
 
+# Live calls stop when less than this much of the key's budget is left.
+BUDGET_RESERVE = 0.50
+_budget_cache = {}
+
+
+async def budget_status():
+    """The LiteLLM key's real spend and budget from the proxy, cached for a minute. None when unavailable."""
+    key = os.getenv("LLM_API_KEY")
+    if not key:
+        return None
+    now = time.monotonic()
+    if _budget_cache.get("until", 0) > now:
+        return _budget_cache["value"]
+    base = os.getenv("LLM_BASE_URL", "https://litellm.internal.getspike.co/").rstrip("/")
+    value = None
+    try:
+        async with httpx.AsyncClient(timeout=6) as client:
+            response = await client.get(base + "/key/info", headers={"Authorization": "Bearer " + key})
+            response.raise_for_status()
+            info = response.json().get("info", {})
+            spend, budget = info.get("spend"), info.get("max_budget")
+            if isinstance(spend, (int, float)):
+                value = dict(spend=float(spend), max_budget=float(budget) if isinstance(budget, (int, float)) else None)
+    except (httpx.HTTPError, ValueError):
+        value = None
+    _budget_cache.update(value=value, until=now + 60)
+    return value
+
+
+def note_spend(cost):
+    """Keep the cached spend current between proxy reads."""
+    if _budget_cache.get("value") and cost:
+        _budget_cache["value"]["spend"] += cost
+
+
 class Planner:
     def __init__(self, reserve):
         self.reserve = reserve
@@ -324,6 +360,7 @@ class Planner:
         self.endpoint = os.getenv("LLM_BASE_URL","https://litellm.internal.getspike.co/")
 
     async def steps(self, message, context, run_tool, active):
+        costs = context.pop("costs", [])
         model = context.get("model", self.model)
         if not self.key or model == "offline":
             for name in OPS:
@@ -363,9 +400,19 @@ class Planner:
                 repair_pending = False
                 if not active() or not self.reserve():
                     return used_model
+                budget = await budget_status()
+                if budget and budget["max_budget"] and budget["spend"] >= budget["max_budget"] - BUDGET_RESERVE:
+                    return used_model  # Budget guard: keep the last of the key's budget unspent.
                 try:
-                    completion = await llm.chat.completions.create(
+                    raw = await llm.chat.completions.with_raw_response.create(
                         model=model, messages=messages, tools=schema, max_completion_tokens=1200)
+                    completion = raw.parse()
+                    try:
+                        cost = float(raw.headers.get("x-litellm-response-cost") or 0)
+                    except ValueError:
+                        cost = 0.0
+                    costs.append(cost)
+                    note_spend(cost)
                 except RateLimitError:
                     self.reserve(backoff=True)
                     return used_model
@@ -523,14 +570,84 @@ def brief_answer(run, review, message, full_answer):
             if verdict == "cannot be determined" else review["reason"] + " "
         ) + cite(*review["evidence"])
     question = message.lower()
-    focus_labels = (("keyword", "**Keyword/device detail"), ("landing", "**Landing page detail"),
-                    ("device", "**Device detail"), ("outage", "**Platform outage"),
-                    ("tracking", "**Tracking or attribution change"))
-    selected = next((label for term,label in focus_labels if term in question), None)
+    focus_labels = (("keyword", ("**Keyword/device detail",)), ("landing", ("**Landing page detail",)),
+                    ("device", ("**Device detail",)), ("outage", ("**Public context", "• **Platform outage")),
+                    ("tracking", ("**Tracking change inside", "• **Conversion tracking")),
+                    ("lag", ("• **Conversion lag",)), ("season", ("• **Seasonality",)))
+    selected = next((labels for term,labels in focus_labels if term in question), ())
     blocks = full_answer.split("\n\n")
-    focus = next((line for line in blocks if selected and line.startswith(selected)), None)
+    focus = next((line for label in selected for line in blocks if line.startswith(label)), None)
     focus = focus or next((line for line in blocks if line.startswith("**Custom analysis")), None)
     return dict(headline=headline, detail=detail, takeaway=takeaway, periods=periods, focus=focus)
+
+
+EDIT_GROUPS = (
+    ("Bidding changes", lambda e: "BID" in e["change_type"]),
+    ("Budget changes", lambda e: "BUDGET" in e["change_type"] or "BUDGET" in e["resource_type"]),
+    ("Keyword and ad edits", lambda e: any(t in e["change_type"] for t in ("KEYWORD", "AD_COPY"))),
+    ("Final URL edits", lambda e: "URL" in e["change_type"]),
+)
+
+
+def cause_ledger(run, timeline, ga, review, drilldowns, public):
+    """Every plausible cause with a label and the evidence behind it, whatever the question asked."""
+    figures = run.comparison["figures"]
+    ads = tuple(run.comparison["source_ids"])
+    tz = run.scope.timezone
+    events = run.evidence[timeline]["rows"]
+    weeks = f"{run.periods[0][0]} and {run.periods[1][1]}"
+    causes = []
+
+    def add(cause, label, reason, sources):
+        causes.append(dict(cause=cause, label=label, reason=reason, sources=list(dict.fromkeys(sources))))
+
+    if figures["delta"] is None:
+        add("Campaign mix", "cannot be determined",
+            "A period has missing Search dates or zero conversions, so contributions cannot be measured.", ads)
+    else:
+        lead = figures["contributions"][0]
+        add("Campaign mix", "supported",
+            f"{lead['name']} contributed {run.scope.currency} {number(lead['contribution'], True)} per conversion; "
+            "campaign contributions and the stated remainder add up to the measured change.", ads)
+    reviewed = review["event"]["change_event_id"] if review else None
+    grouped = set()
+    for name, test in EDIT_GROUPS:
+        matched = [e for e in events if test(e) and not is_measurement_edit(e)]
+        grouped.update(e["change_event_id"] for e in matched)
+        if not matched:
+            add(name, "ruled out", f"No such edit is recorded between {weeks}.", (timeline,))
+            continue
+        listed = "; ".join(describe_edit(e, tz) for e in matched[:3]) + ("; …" if len(matched) > 3 else "")
+        own = next((e for e in matched if e["change_event_id"] == reviewed), None)
+        if own:
+            add(name, review["verdict"], f"Cause Review of {describe_edit(own, tz)}: {review['reason']}",
+                review["evidence"])
+        else:
+            add(name, "cannot be determined",
+                f"Recorded: {listed}. Edit timing alone cannot establish an effect; open one in Cause Review "
+                "for a before-and-after check.", (timeline,))
+    findings = run.notes["measurement"]
+    if findings:
+        finding = findings[0]
+        add("Conversion tracking", finding["verdict"],
+            f"The {describe_edit(finding['event'], tz)} changes how conversions are counted; see the tracking finding above.",
+            (timeline, *ads, *ga))
+    else:
+        add("Conversion tracking", "cannot be determined",
+            "No tracking edit is recorded in Google Ads, but GA4 tagging and site changes do not appear in this "
+            "history. The Ads and GA4 difference alone cannot identify one.", (timeline, *ads, *ga))
+    data_end = run.tools.read(run.scope.client_id, "meta").get("data_end")
+    if data_end and run.periods[1][1] >= data_end:
+        add("Conversion lag", "cannot be determined",
+            f"The current week ends on the last day of data ({data_end}). Conversions reported late would "
+            "be added to it and lower its CPA.", ads)
+    add("Platform outage", "cannot be determined",
+        ("Public search returned the results listed above; an incident would still need a confirmed overlap "
+         "with this account." if public else
+         "No incident data is in the client records. Ask for a public search to check status pages."), (*ads, *ga))
+    add("Seasonality or market", "cannot be determined",
+        "A matched prior-year comparison or an external market signal would be needed.", ads)
+    return causes
 
 
 def edit_request_line(note, timeline, timezone):
@@ -549,7 +666,8 @@ def edit_request_line(note, timeline, timezone):
             + cite(timeline))
 
 
-def render(run, timeline, ga, review, drilldowns, public=None, message="", analyses=(), edit_note=None):
+def render(run, timeline, ga, review, drilldowns, public=None, message="", analyses=(), edit_note=None,
+           rejected=()):
     verify(run.evidence,run.comparison)
     current = run.comparison["figures"]
     run.notes = dict(premise=premise_note(message, current), edit=None, timeline=timeline,
@@ -653,11 +771,11 @@ def render(run, timeline, ga, review, drilldowns, public=None, message="", analy
         summary="; ".join(f"{key} {number(a.get(key))} → {number(b.get(key))}" for key in names)
         lines.append(f"**{label} detail** · {metric}: {summary or 'unavailable'}. "
                      f"This view is excluded from the campaign contribution sum. {cite(*ids)}")
+    if rejected:
+        accepted = "; the revised analysis was accepted" if analyses else "; no analysis was published"
+        lines.append(f"**Verification:** {len(rejected)} sandboxed analysis run(s) rejected before publishing{accepted}. "
+                     + " ".join(f"Reason: {item['reason']}" for item in rejected))
     lines.extend(analysis_line(run, key) for key in analyses)
-    events=run.evidence[timeline]["rows"]
-    lines.append(f"**Account edits — cannot be determined from edit history alone.** "
-                 f"Open an edit in Cause Review to inspect timing and scope. {cite(timeline)}"
-                 if events else f"No account edits recorded in the current window. {cite(timeline)}")
     if edit_note:
         run.notes["edit"] = edit_request_line(edit_note, timeline, tz)
         lines.append(run.notes["edit"])
@@ -674,23 +792,13 @@ def render(run, timeline, ga, review, drilldowns, public=None, message="", analy
             lines.append("Full-day timing check · "+"; ".join(parts)+". "+cite(*ids))
         lines.append(review["reason"]+" "+cite(*review["evidence"]))
         lines.append("Evidence that would change the verdict: "+review["what_would_change"])
-    question=message.lower()
-    hypotheses=[
-        (("outage",),"Platform outage",
-         "Neither fixture contains platform incident logs. A public incident would still need a confirmed overlap with the affected scope.",(*ads,*ga)),
-        (("seasonality","competitor promotion"),"Market effects",
-         "These records show performance changes. A matched historical comparison or an external market signal would be needed to attribute the movement.",tuple(ads)),
-        (() if run.notes["measurement"] else ("tracking","attribution"),"Tracking or attribution change",
-         "No conversion-tracking edit is recorded in this window, and the Ads and GA4 difference alone cannot identify one. Verify conversion action settings and event instrumentation.",(*ads,*ga,timeline)),
-        (("landing page","website issue"),"Landing page issue",
-         "GA4 shows the paid Google landing-page mix. A page failure or campaign-specific impact requires more granular diagnostics.",tuple(drilldowns.get("landing",ga))),
-    ]
-    for terms,label,reason,ids in hypotheses:
-        if any(term in question for term in terms):
-            lines.append(f"**{label} — cannot be determined.** {reason} {cite(*ids)}")
     if public:
         lines.append("**Public context** · "+public["status"]+" Query: "+public["query"])
         lines.extend(f"• {item['title']} — {item['link']}" for item in public["results"])
+    run.causes = cause_ledger(run, timeline, ga, review, drilldowns, public)
+    lines.append("**Causes checked**")
+    lines.extend(f"• **{item['cause']} — {item['label']}.** {item['reason']} {cite(*item['sources'])}"
+                 for item in run.causes)
     lines.append("**What to tell the client**")
     if current["delta"] is None:
         lines.append(f"We need complete Search cost and conversion data before quantifying the change. {cite(*ads)}")

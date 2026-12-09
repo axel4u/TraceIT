@@ -359,6 +359,32 @@ export function connectInvestigation() {
       else node.append(document.createTextNode(part));
     }
   }
+  // Every plausible cause, labelled, with the evidence behind it.
+  function causesCard(causes, scope) {
+    const card = make('details',undefined,'causes');
+    card.open = true;
+    const counts = ['supported','ruled out','cannot be determined']
+      .map(label => [label, causes.filter(c => c.label===label).length]).filter(([,n]) => n);
+    const summary = make('summary');
+    summary.append(make('span','Causes checked','eyebrow'),
+      make('span',counts.map(([label,n]) => n+' '+label).join(' · '),'causes-count'));
+    card.append(summary);
+    const list = make('ul');
+    for (const item of causes) {
+      const row = make('li');
+      const verdict = make('span',item.label,'verdict-chip');
+      verdict.dataset.label = item.label.replace(/\s+/g,'-');
+      const body = make('div');
+      body.append(make('strong',item.cause),make('p',item.reason));
+      const refs = make('div',undefined,'cause-refs');
+      refs.append(...item.sources.slice(0,2).map(id => citation(id,scope)));
+      body.append(refs);
+      row.append(verdict,body);
+      list.append(row);
+    }
+    card.append(list);
+    return card;
+  }
   function plain(text) {
     return text.replace(/\s*\[[a-f0-9]{12}\]/g,'').replace(/\*\*/g,'').trim();
   }
@@ -380,6 +406,7 @@ export function connectInvestigation() {
       const analysis = analysisId && final?.analyses?.find(item => item.source === analysisId);
       if (analysis) article.append(analysisCard(analysis,scope));
       else if (summary.focus) article.append(paragraph(summary.focus,'answer-detail',seen));
+      if (final?.causes?.length) article.append(causesCard(final.causes,scope));
       const takeaway = make('section',undefined,'takeaway');
       const label = make('div',undefined,'takeaway-head');
       const copy = make('button','Copy','link');
@@ -615,6 +642,21 @@ export function connectInvestigation() {
     localStorage.setItem('investigation-client',scope.client_id);
     localStorage.setItem('investigation-session',scope.session_id);
   }
+  // Real spend on the LiteLLM key, as the proxy reports it.
+  async function refreshBudget() {
+    const chip = $('spend-chip');
+    try {
+      const data = await (await fetch('/budget')).json();
+      chip.classList.toggle('hidden', !data.available);
+      if (!data.available) return;
+      const used = data.max_budget ? data.spend/data.max_budget : 0;
+      chip.textContent = 'LLM $'+data.spend.toFixed(2)+(data.max_budget ? ' / $'+data.max_budget.toFixed(0) : '');
+      chip.style.setProperty('--used', Math.min(1, used));
+      chip.title = 'Spend on the LiteLLM key, reported by the proxy. Live calls stop with $'
+        + data.reserve.toFixed(2) + ' left.';
+    } catch { chip.classList.add('hidden'); }
+  }
+  let inflight = null;
   async function send(text,event_id,scope=binding()) {
     if (!text.trim()) return;
     const latest=++revision;
@@ -622,7 +664,11 @@ export function connectInvestigation() {
     remember(scope);
     currentScope = scope;
     showScope(scope);
-    jump(message(text,'user',scope),'end');
+    // A message sent while another runs takes over; say so on the question it replaced.
+    if (inflight) inflight.append(make('p','Redirected: your next message took over this investigation.','redirected'));
+    const asked = message(text,'user',scope);
+    inflight = asked;
+    jump(asked,'end');
     $('status').textContent='Starting investigation…';
     $('status').setAttribute('data-busy','');
     try {
@@ -643,7 +689,10 @@ export function connectInvestigation() {
           if (result.type==='final') {
             display(result,scope);
             const modelLabel = result.model_used && (modelNames.get(result.model_used) || result.model_used);
-            $('status').textContent = modelLabel ? 'Investigation saved · '+modelLabel
+            const cost = result.llm_cost !== null && result.llm_cost !== undefined
+              ? ' · '+result.llm_calls+' LLM call'+(result.llm_calls===1 ? '' : 's')+', $'+result.llm_cost.toFixed(4) : '';
+            refreshBudget();
+            $('status').textContent = modelLabel ? 'Investigation saved · '+modelLabel+cost
               : model === 'offline' ? 'Investigation saved · Offline analysis'
               : liveModels ? 'Investigation saved · Live planner unavailable' : 'Investigation saved.';
           } else if (['refused','error'].includes(result.type)) {
@@ -653,7 +702,12 @@ export function connectInvestigation() {
         }
       }
     } catch (error) { if (latest===revision) $('status').textContent=error.message; }
-    finally { if (latest===revision) $('status').removeAttribute('data-busy'); }
+    finally {
+      if (latest===revision) {
+        $('status').removeAttribute('data-busy');
+        inflight = null;
+      }
+    }
   }
   async function restore() {
     const latest=++revision, scope=binding();
@@ -747,6 +801,7 @@ export function connectInvestigation() {
     });
   }
   refreshMotion = initMotion();
+  refreshBudget();
   restore();
   loadModels();
   configureDictation();
