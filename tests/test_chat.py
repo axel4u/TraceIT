@@ -220,13 +220,25 @@ def test_model_selection_and_public_query_isolation(tmp_path,monkeypatch):
     monkeypatch.setenv("LLM_API_KEY","dummy")
     monkeypatch.setenv("SERPER_API_KEY","dummy")
     client=TestClient(create_app(ROOT/"fixtures",tmp_path/"test.db"))
-    _,events=post(client,"Could an outage explain it? Internal marker XYZ_PRIVATE.")
+    config=client.get("/models").json()
+    assert config["live"] and config["default"]=="mock"
+    assert "gpt-5-mini" in {option["id"] for option in config["options"]}
+    _,events=post(client,"Could an outage explain it? Internal marker XYZ_PRIVATE.",model="gpt-5-mini")
     final=events[-1]
     assert final["type"]=="final" and "Keyword/device detail" in final["text"], final
     assert "9999" not in final["text"]
+    live_requests=[body for url,body in captured if "example.com" in url]
+    assert live_requests and all(body["model"]=="gpt-5-mini" for body in live_requests)
+    assert final["model_used"]=="gpt-5-mini"
     assert final["public"]["results"][0]["title"]=="Platform status"
     outbound=next(body for url,body in captured if "serper.dev" in url)
     assert outbound=={"q":investigation.PUBLIC_QUERIES["outage"],"num":3}
+    count=len(captured)
+    _,offline=post(client,"Show device metrics",model="offline")
+    assert offline[-1]["type"]=="final" and offline[-1]["model_used"] is None
+    assert len(captured)==count
+    status,invalid=post(client,"Show device metrics",model="unlisted")
+    assert status==422 and invalid[-1]["type"]=="error"
 
 
 def test_persistent_quota(tmp_path,monkeypatch):

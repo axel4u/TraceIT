@@ -14,6 +14,7 @@
 .inspector{position:sticky;top:90px;background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;min-width:0}.inspector-head{padding:15px 18px 10px;display:flex;align-items:center;gap:9px}.inspector-head .icon{color:var(--blue)}.tabs{display:flex;gap:14px;padding:0 18px;border-bottom:1px solid var(--line);overflow-x:auto}.tabs button{min-height:42px;border:0;border-bottom:2px solid transparent;border-radius:0;padding:6px 2px;background:none;font-size:13px;color:var(--muted);white-space:nowrap}.tabs button[aria-selected="true"]{border-bottom-color:var(--blue);color:var(--blue-dark)}.panel{padding:18px;min-height:225px;max-height:calc(100dvh - 210px);overflow:auto;overflow-wrap:anywhere;scrollbar-color:#becbe3 transparent}.panel h3{margin-bottom:5px}.panel p+p{margin-top:7px}.empty{border:1px dashed #cbd6e9;border-radius:11px;padding:17px;background:#f9fbff;color:var(--muted)}.empty strong{display:block;margin-bottom:4px;color:var(--ink)}.verdict{display:inline-block;background:#fff1d4;color:#684707;border-radius:6px;padding:4px 8px;font-size:12px;font-weight:750;margin:3px 0 11px}.section,.check{padding-top:13px;margin-top:13px;border-top:1px solid var(--line)}.check small{font-size:11px}.timeline{display:grid;gap:6px}.event{padding:12px 0;border-bottom:1px solid var(--line);display:grid;gap:5px}.event:last-child{border-bottom:0}.event button{justify-self:start;font-size:12px;margin-top:3px}.event strong{line-height:1.35}.event small{font-variant-numeric:tabular-nums}details{margin:9px 0 0;border:1px solid var(--line);border-radius:8px;padding:8px 10px}summary{cursor:pointer;font-weight:700}pre{margin:9px 0 0;overflow:auto;max-height:300px;background:#f1f5fc;padding:10px;border-radius:6px;font-size:11px}.summary{padding:16px 18px;background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);display:grid;gap:9px}.summary h2{font-size:15px}.metric{display:grid;grid-template-columns:minmax(92px,auto) minmax(0,1fr) auto;gap:9px;align-items:center;font-size:12px}.metric b{font-variant-numeric:tabular-nums}.bar{height:7px;border-radius:6px;background:#edf1fa;overflow:hidden}.bar span{display:block;height:100%;background:#7e96ea;border-radius:6px}.metric.current .bar span{background:var(--blue)}
 @media(max-width:960px){.shell{padding:20px;gap:15px;grid-template-columns:minmax(0,1.25fr) minmax(295px,1fr)}.top-inner{padding-inline:20px}.hero{padding:23px}.signal{opacity:.6}.inspector{top:86px}}
 @media(max-width:730px){.top{position:static}.top-inner{display:grid;gap:9px;padding:10px 14px}.scope{width:100%}.scope label{min-width:0;flex:1}.scope input,#session{width:100%;min-width:0}.scope button{white-space:nowrap}.shell{display:grid;grid-template-columns:minmax(0,1fr);padding:14px;gap:14px}.workspace{gap:14px}.hero{min-height:188px;padding:19px}.hero h1{font-size:34px}.hero p{max-width:35ch}.hero .signal{opacity:.38}.inspector{position:static}.panel{max-height:none;min-height:180px}.messages{max-height:55vh}.chat-head{padding:12px}.entry{padding:10px}.messages{padding:12px}.metric{grid-template-columns:minmax(80px,auto) minmax(0,1fr) auto}}
+.entry-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}.entry-tools label{font-size:12px;font-weight:700;color:var(--muted)}.entry-tools select{font:inherit;font-size:12px;color:var(--ink);min-height:34px;max-width:100%;background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:4px 8px}.entry-tools select:focus-visible{outline:3px solid #5275ef;outline-offset:2px}.entry-tools small{font-size:11px}
 @media(prefers-reduced-motion:no-preference){.signal .trace{animation:draw 1.35s cubic-bezier(.22,1,.36,1) both;stroke-dasharray:445;stroke-dashoffset:0}@keyframes draw{from{stroke-dashoffset:445}to{stroke-dashoffset:0}}}
 </style>
 </head>
@@ -51,6 +52,11 @@
     <div id="messages" class="messages" role="log" aria-label="Chat messages"></div>
     <div class="entry">
       <div id="status" class="status" role="status"></div>
+      <div class="entry-tools">
+        <label for="model">AI model</label>
+        <select id="model" aria-describedby="model-note"><option value="">Server default</option></select>
+        <small id="model-note"></small>
+      </div>
       <form id="compose" class="compose"><textarea id="prompt" rows="1" aria-label="Message" placeholder="Ask a question or redirect the investigation…"></textarea><button class="primary">Send <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18 18 6m-8 0h8v8"/></svg></button></form>
     </div>
   </section>
@@ -80,6 +86,31 @@ sessionInput.value = localStorage.getItem('investigation-session') || crypto.ran
 clientInput.value = localStorage.getItem('investigation-client') || 'acme';
 let revision = 0;
 const tabNames = ['review', 'timeline', 'evidence'];
+const modelNames = new Map();
+let liveModels = false;
+
+async function loadModels() {
+  const picker = $('model');
+  try {
+    const response = await fetch('/models');
+    if (!response.ok) throw Error('Model choices unavailable');
+    const config = await response.json();
+    liveModels = config.live;
+    const choices = [...config.options, {id:'offline',label:'Offline analysis'}];
+    for (const {id,label} of choices) modelNames.set(id,label);
+    picker.replaceChildren(...choices.map(({id,label}) => {
+      const option = make('option',label);
+      option.value = id;
+      option.disabled = !liveModels && id !== 'offline';
+      return option;
+    }));
+    const saved = localStorage.getItem('traceit-model');
+    picker.value = modelNames.has(saved) && (liveModels || saved==='offline') ? saved : config.default;
+    if (!liveModels) $('model-note').textContent = 'Live models need a LiteLLM key.';
+  } catch {
+    $('model-note').textContent = 'Using the server default.';
+  }
+}
 
 function selectTab(name, focus = false) {
   for (const tab of tabNames) {
@@ -254,13 +285,14 @@ function remember(scope) {
 async function send(text,event_id,scope=binding()) {
   if (!text.trim()) return;
   const latest=++revision;
+  const model=$('model').value || undefined;
   remember(scope);
   message(text,'user',scope);
   $('messages').scrollTop = $('messages').scrollHeight;
   $('status').textContent='Starting investigation…';
   try {
     const response=await fetch('/chat',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({...scope,message:text,event_id})});
+      body:JSON.stringify({...scope,message:text,event_id,model})});
     if (!response.body || !response.headers.get('content-type')?.includes('ndjson')) throw Error('Request failed.');
     const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();
     let pending='';
@@ -275,7 +307,10 @@ async function send(text,event_id,scope=binding()) {
         const result=JSON.parse(line);
         if (result.type==='final') {
           display(result,scope);
-          $('status').textContent='Investigation saved.';
+          const modelLabel = result.model_used && (modelNames.get(result.model_used) || result.model_used);
+          $('status').textContent = modelLabel ? 'Investigation saved · '+modelLabel
+            : model === 'offline' ? 'Investigation saved · Offline analysis'
+            : liveModels ? 'Investigation saved · Live planner unavailable' : 'Investigation saved.';
         } else if (['refused','error'].includes(result.type)) {
           message(result.text,'error',scope);
           $('messages').scrollTop = $('messages').scrollHeight;
@@ -325,6 +360,7 @@ $('sample').onclick=()=>send('Why did Search cost per conversion rise last week,
 $('tuesday').onclick=()=>send('Was it Tuesday’s bidding change?');
 $('draft').onclick=()=>send('Draft the explanation for this week’s client report.');
 $('open').onclick=restore;
+$('model').addEventListener('change',event => localStorage.setItem('traceit-model',event.target.value));
 for (const [index,name] of tabNames.entries()) {
   const tab = $('tab-' + name);
   tab.addEventListener('click', () => selectTab(name));
@@ -337,6 +373,7 @@ for (const [index,name] of tabNames.entries()) {
   });
 }
 restore();
+loadModels();
 </script>
 </body>
 </html>

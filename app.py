@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
-from investigation import Investigation, Planner, public_context, render
+from investigation import DEFAULT_MODEL, MODEL_CHOICES, Investigation, Planner, public_context, render
 from metrics import FixtureTools, Scope, event_day
 
 REFUSAL = "Permission refused. This session can only access its bound client, Ads account and GA4 property."
@@ -24,6 +24,7 @@ class Chat(BaseModel):
     session_id: str = Field(min_length=1,max_length=120)
     message: str = Field(min_length=1,max_length=4000)
     event_id: str | None = Field(default=None,max_length=120)
+    model: str | None = Field(default=None,max_length=100)
 
 
 class Store:
@@ -160,10 +161,19 @@ def create_app(root=None, database=None, planner_factory=Planner):
     store=Store(database or os.getenv("CHAT_DB","work/chat.sqlite3"))
     planner=planner_factory(store.reserve)
     app=FastAPI(title="Search Investigation")
+    choices = dict(MODEL_CHOICES)
+    default_model = os.getenv("LLM_MODEL", DEFAULT_MODEL)
+    choices.setdefault(default_model, default_model)
+    live_models = bool(os.getenv("LLM_API_KEY"))
 
     @app.get("/")
     def index():
         return FileResponse(Path(__file__).parent/"static"/"index.html")
+
+    @app.get("/models")
+    def models():
+        return dict(default=default_model if live_models else "offline", live=live_models,
+                    options=[dict(id=model,label=label) for model,label in choices.items()])
 
     @app.get("/sessions/{session_id}")
     def session(session_id: str,client_id: str):
@@ -190,6 +200,10 @@ def create_app(root=None, database=None, planner_factory=Planner):
 
     @app.post("/chat")
     async def chat(request: Chat):
+        model = request.model or default_model
+        if model not in choices and model != "offline":
+            return StreamingResponse(iter([packet("error",text="Choose an available AI model.")]),
+                                     status_code=422,media_type="application/x-ndjson")
         try:
             scope,revision,previous=store.begin(request,tools)
         except (PermissionError,FileNotFoundError):
@@ -247,8 +261,10 @@ def create_app(root=None, database=None, planner_factory=Planner):
                         await run_tool(name)
                 if not previous and not drilldowns:
                     await run_tool("device")
+                used_model = None
                 if active():
-                    await planner.steps(request.message,{"periods":run.periods,
+                    used_model = await planner.steps(request.message,{"periods":run.periods,
+                                        "model":model,
                                         "prior_context":bool(previous),
                                         "existing_evidence":list(previous.get("evidence",{})),
                                         "selected_edit":edit["change_type"] if edit else None},
@@ -264,7 +280,8 @@ def create_app(root=None, database=None, planner_factory=Planner):
                 answer=render(run,timeline,ga,review,drilldowns,public,request.message)
                 saved=draft(answer,run) if "report" in lower or "draft" in lower else None
                 final=dict(text=answer,comparison=run.comparison,timeline=events,review=review,
-                           activity=run.activity,report_saved=bool(saved),public=public)
+                           activity=run.activity,report_saved=bool(saved),public=public,
+                           model=model,model_used=used_model)
                 if store.publish(request.session_id,revision,run.snapshot(),final,saved):
                     yield packet("final",**final)
                 else:

@@ -22,6 +22,8 @@ The response uses newline-delimited JSON. Progress, final, refusal, error, and r
 
 ## Data and model configuration
 
+Use the **AI model** menu beside the chat input to choose the LiteLLM model for your next message or switch to offline analysis. Model changes keep the same session and evidence. An API client can send an optional `model` field with `POST /chat`; `GET /models` lists the selectable models and current default.
+
 | Variable | Default or behavior |
 |---|---|
 | `FIXTURES_DIR` | `./fixtures`. Set it to the **parent** directory containing client folders with the supplied six-file schema. |

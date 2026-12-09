@@ -13,6 +13,20 @@ from metrics import compare, event_day, verify
 
 DEFAULT = (("2026-11-23","2026-11-29"),("2026-11-30","2026-12-06"))
 OPS = ("campaign", "keyword", "device", "changes", "source_medium", "landing")
+MODEL_CHOICES = (
+    ("gpt-4.1-mini", "GPT-4.1 Mini"),
+    ("gpt-5-mini", "GPT-5 Mini"),
+    ("gpt-5.6-luna", "GPT-5.6 Luna"),
+    ("gpt-5.4", "GPT-5.4"),
+    ("gpt-5.4-pro", "GPT-5.4 Pro"),
+    ("claude-haiku-5-5", "Claude Haiku 5.5"),
+    ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+    ("claude-opus-5-5", "Claude Opus 5.5"),
+    ("gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite"),
+    ("gemini-3.8-flash", "Gemini 3.8 Flash"),
+    ("gemini-3.1-pro-preview", "Gemini 3.1 Pro Preview"),
+)
+DEFAULT_MODEL = "gpt-4.1-mini"
 METHOD = ("(campaign spend change − baseline account CPA × campaign conversion change)"
           " / current account Search conversions. CPA = SUM(cost) / SUM(conversions).")
 PUBLIC_QUERIES = {
@@ -113,11 +127,12 @@ class Planner:
     def __init__(self, reserve):
         self.reserve = reserve
         self.key = os.getenv("LLM_API_KEY")
-        self.model = os.getenv("LLM_MODEL","gpt-4.1-mini")
+        self.model = os.getenv("LLM_MODEL",DEFAULT_MODEL)
         self.endpoint = os.getenv("LLM_BASE_URL","https://litellm.internal.getspike.co/")
 
     async def steps(self, message, context, run_tool, active):
-        if not self.key:
+        model = context.get("model", self.model)
+        if not self.key or model == "offline":
             for name in OPS:
                 if name in message.lower():
                     await run_tool(name)
@@ -132,22 +147,24 @@ class Planner:
              "Finish when further checks are unnecessary."},
             {"role":"user","content":json.dumps({"message":message[:1800],"context":context})},
         ]
+        used_model = None
         async with AsyncOpenAI(api_key=self.key,base_url=self.endpoint, max_retries=0,timeout=12) as llm:
             for _ in range(3):
                 if not active() or not self.reserve():
-                    return
+                    return used_model
                 try:
                     completion = await llm.chat.completions.create(
-                        model=self.model, messages=messages, tools=schema, max_completion_tokens=300)
+                        model=model, messages=messages, tools=schema, max_completion_tokens=300)
                 except RateLimitError:
                     self.reserve(backoff=True)
-                    return
+                    return used_model
                 except (httpx.HTTPError, OpenAIError):
-                    return
+                    return used_model
+                used_model = model
                 reply = completion.choices[0].message
                 calls = reply.tool_calls or []
                 if not calls or not active():
-                    return
+                    return used_model
                 messages.append(reply.model_dump(exclude_none=True))
                 for call in calls:
                     try:
@@ -160,6 +177,7 @@ class Planner:
                         output = {"error":"Invalid scoped tool arguments"}
                     messages.append({"role":"tool","tool_call_id":call.id,
                                      "content":json.dumps(output)[:1500]})
+        return used_model
 
 
 async def public_context(message):
