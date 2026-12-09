@@ -1,0 +1,12 @@
+.env
+.venv/
+work/
+__pycache__/
+.pytest_cache/
+*.sqlite3*
+
+# Interview data and review artifacts
+/fixtures/
+/tests/reference.json
+/outputs/
+/deliverables/

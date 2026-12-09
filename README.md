@@ -1,0 +1,48 @@
+# TraceIT
+
+Investigate Search cost per conversion with scoped Google Ads and GA4 fixtures. Ask about an edit to open Cause Review, which shows the original change, affected campaign, saved and fresh checks, and limits of the conclusion.
+
+## Run locally
+
+Requires Python 3.11+ and the private interview fixture archive. Extract it into the repository root so that `fixtures/acme/meta.json` exists, or point `FIXTURES_DIR` at another dataset with the same layout.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.txt
+.\.venv\Scripts\python -m uvicorn app:app --host 127.0.0.1 --port 8080
+```
+
+Open http://localhost:8080. Use **Investigate last week**, click a source beside CPA, then select **Was it Tuesday’s bidding change?**. Open an edit from the timeline with **Test this explanation**. Select **Draft client report** and download the draft. Change the client ID to `globex` while keeping the session ID, then send a message to see the permission refusal.
+
+```powershell
+curl.exe -N http://localhost:8080/chat -H "Content-Type: application/json" -d '{"client_id":"acme","session_id":"s-123","message":"What happened to Search CPA last week?"}'
+```
+
+The response uses newline-delimited JSON. Progress, final, refusal, error, and redirection are distinct event types. A newer accepted turn for the same session supersedes an in-flight turn before publication. The original investigation remains available until the newer one publishes.
+
+## Data and model configuration
+
+| Variable | Default or behavior |
+|---|---|
+| `FIXTURES_DIR` | `./fixtures`. Set it to the **parent** directory containing client folders with the supplied six-file schema. |
+| `CHAT_DB` | `work/chat.sqlite3`. Use an alternate database when switching datasets or use a new session to query fresh data. Sessions deliberately preserve cited snapshots. |
+| `LLM_BASE_URL` | LiteLLM proxy base URL, defaults to the interview endpoint. |
+| `LLM_API_KEY` | Optional. Without a key, calculations and deterministic drill-downs work offline. Read the key from the environment. |
+| `LLM_MODEL` | `gpt-4.1-mini`. Use a low-cost model supported by your LiteLLM key. |
+| `LLM_MAX_CALLS` | Default 30 API calls per database, hard maximum 60. The proxy key is responsible for enforcing the USD 20 spend ceiling. |
+| `SERPER_API_KEY` | Optional. Ask for public search or a platform outage to query public sources. Only fixed public topic strings go to the public-search provider. |
+
+Set alternate data before starting Uvicorn, for example `$env:FIXTURES_DIR = 'C:\data\marketing-fixtures'`. Enter the relevant directory name as the client ID. The interview’s fixed comparison is Nov 23–29 versus Nov 30–Dec 6, 2026. To change it, supply four ISO dates in baseline-start, baseline-end, current-start, current-end order. Follow-ups reuse those dates. A new session creates a fresh investigation.
+
+The scope is assigned at session creation and follows the session ID. This is a localhost fixture app. A deployed version would require authenticated users and server-side account entitlements before sessions can be created or read.
+
+## Evidence and tests
+
+```powershell
+.\.venv\Scripts\python -m pytest -q
+.\.venv\Scripts\python capture_transcripts.py
+```
+
+If a listener is unavailable, `capture_transcripts.py --asgi` exercises the same endpoints through FastAPI’s in-process transport. Run transcript capture without a model key to keep it deterministic. The quota test runs in a public checkout. To run the full suite, copy the original fixtures and `tests/reference.json` from the private interview package into this checkout. The recording, three HTTP transcripts, saved draft, and one-page write-up are provided separately for interview review. Evidence is available from `GET /sessions/{session_id}/evidence/{key}?client_id={client_id}`.
+
+For every campaign, divide its change in spend minus its change in conversions valued at baseline Search CPA by current total Search conversions. Contributions use the same denominator and sum to the total CPA change. Campaigns absent in a period contribute zero spend and conversions for that period. Keyword and device views describe overlapping slices and are excluded from that sum. If either period lacks Search dates or has zero conversions, the decomposition is unavailable. The timing check excludes the local day of an edit because the fixtures are daily.

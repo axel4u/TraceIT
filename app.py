@@ -1,0 +1,287 @@
+from contextlib import contextmanager
+from dataclasses import asdict
+from datetime import date
+from pathlib import Path
+import asyncio
+import json
+import os
+import re
+import sqlite3
+import time
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, StreamingResponse, PlainTextResponse
+from pydantic import BaseModel, Field
+
+from investigation import Investigation, Planner, public_context, render
+from metrics import FixtureTools, Scope, event_day
+
+REFUSAL = "Permission refused. This session can only access its bound client, Ads account and GA4 property."
+
+
+class Chat(BaseModel):
+    client_id: str = Field(max_length=100)
+    session_id: str = Field(min_length=1,max_length=120)
+    message: str = Field(min_length=1,max_length=4000)
+    event_id: str | None = Field(default=None,max_length=120)
+
+
+class Store:
+    def __init__(self,path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True,exist_ok=True)
+        with self.connect() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS sessions (
+                    id TEXT PRIMARY KEY, scope TEXT NOT NULL, revision INTEGER NOT NULL,
+                    snapshot TEXT NOT NULL, report TEXT);
+                CREATE TABLE IF NOT EXISTS messages (
+                    id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, revision INTEGER NOT NULL,
+                    role TEXT NOT NULL, content TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS llm_calls (at REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS llm_backoff (until_at REAL NOT NULL);
+            """)
+
+    @contextmanager
+    def connect(self):
+        db=sqlite3.connect(self.path,timeout=10)
+        db.row_factory=sqlite3.Row
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    def begin(self,request,tools):
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            session=db.execute("SELECT * FROM sessions WHERE id=?",(request.session_id,)).fetchone()
+            if session:
+                scope=Scope(**json.loads(session["scope"]))
+                if scope.client_id != request.client_id:
+                    raise PermissionError(REFUSAL)
+                revision=session["revision"]+1
+                previous=json.loads(session["snapshot"])
+                db.execute("UPDATE sessions SET revision=? WHERE id=?",(revision,request.session_id))
+            else:
+                scope=tools.bind(request.client_id)
+                previous,revision={},1
+                db.execute("INSERT INTO sessions VALUES (?,?,?,?,NULL)",
+                           (request.session_id,json.dumps(asdict(scope)),revision,"{}"))
+            db.execute("INSERT INTO messages VALUES (NULL,?,?,?,?)",
+                       (request.session_id,revision,"user",request.message))
+        return scope,revision,previous
+
+    def active(self,sid,revision):
+        with self.connect() as db:
+            return db.execute("SELECT revision FROM sessions WHERE id=?",(sid,)).fetchone()[0]==revision
+
+    def publish(self,sid,revision,snapshot,final,report):
+        with self.connect() as db:
+            updated=db.execute("""UPDATE sessions SET snapshot=?, report=COALESCE(?,report)
+                                  WHERE id=? AND revision=?""",
+                               (json.dumps(snapshot),report,sid,revision))
+            if not updated.rowcount:
+                return False
+            db.execute("INSERT INTO messages VALUES (NULL,?,?,?,?)",
+                       (sid,revision,"assistant",json.dumps(final)))
+        return True
+
+    def reserve(self,backoff=False):
+        now=time.time()
+        cap=min(60,max(0,int(os.getenv("LLM_MAX_CALLS","30"))))
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if backoff:
+                db.execute("INSERT INTO llm_backoff VALUES (?)",(now+60,))
+                return False
+            db.execute("DELETE FROM llm_backoff WHERE until_at<=?",(now,))
+            total,recent=db.execute("SELECT COUNT(*), SUM(at>?) FROM llm_calls",(now-60,)).fetchone()
+            if total>=cap or (recent or 0)>=10 or db.execute("SELECT 1 FROM llm_backoff").fetchone():
+                return False
+            db.execute("INSERT INTO llm_calls VALUES (?)",(now,))
+            return True
+
+    def get(self,sid,client):
+        with self.connect() as db:
+            session=db.execute("SELECT * FROM sessions WHERE id=?",(sid,)).fetchone()
+            if not session:
+                raise HTTPException(404,"Session not found.")
+            if json.loads(session["scope"])["client_id"]!=client:
+                raise HTTPException(403,REFUSAL)
+            messages=db.execute("SELECT role,content,revision FROM messages WHERE session_id=? ORDER BY id",(sid,))
+            return dict(snapshot=json.loads(session["snapshot"]), scope=json.loads(session["scope"]),
+                        report=session["report"], messages=[dict(message) for message in messages])
+
+
+def packet(kind,**data):
+    return json.dumps(dict(type=kind,**data),ensure_ascii=False)+"\n"
+
+
+def select_event(request,events,scope,period):
+    if request.event_id:
+        selected=next((event for event in events if event["change_event_id"]==request.event_id),None)
+        if selected is None:
+            raise ValueError("That edit is outside this investigation timeline.")
+        return selected
+    text=request.message.lower()
+    edit_type=next((kind for terms,kind in [
+        (("bid","target cpa","maximize clicks"),"BID"),
+        (("budget",),"BUDGET"),
+        (("negative keyword","keyword edit","keyword change"),"KEYWORD"),
+        (("ad copy","creative edit"),"AD_COPY"),
+        (("tracking edit","attribution edit"),"ATTRIBUTION"),
+    ] if any(term in text for term in terms)),None)
+    weekday=next((index for index,day in enumerate(
+        ("monday","tuesday","wednesday","thursday","friday","saturday","sunday"))
+        if day in text),None)
+    if edit_type is None and weekday is None:
+        return None
+    candidates=[event for event in events if period[0]<=event_day(event,scope.timezone)<=period[1]
+                and (edit_type is None or edit_type in event["change_type"]
+                     or edit_type in event["resource_type"])
+                and (weekday is None or date.fromisoformat(event_day(event,scope.timezone)).weekday()==weekday)]
+    return candidates[0] if len(candidates)==1 else None
+
+
+def draft(text,run):
+    lines=["# Client report draft", "Review status: Pending approval", text,
+           "## Sources", "Campaign decomposition: "+run.comparison["method"]]
+    for key,item in run.evidence.items():
+        if "["+key+"]" not in text:
+            continue
+        ids=[row.get("row_id",row.get("change_event_id")) for row in item["rows"]]
+        lines.append(f"- [{key}] `{json.dumps(item['query'])}` · {', '.join(ids) or 'no matching rows'}")
+    return "\n\n".join(lines)+"\n"
+
+
+def create_app(root=None, database=None, planner_factory=Planner):
+    tools=FixtureTools(root or os.getenv("FIXTURES_DIR","./fixtures"))
+    store=Store(database or os.getenv("CHAT_DB","work/chat.sqlite3"))
+    planner=planner_factory(store.reserve)
+    app=FastAPI(title="Search Investigation")
+
+    @app.get("/")
+    def index():
+        return FileResponse(Path(__file__).parent/"static"/"index.html")
+
+    @app.get("/sessions/{session_id}")
+    def session(session_id: str,client_id: str):
+        data=store.get(session_id,client_id)
+        snapshot=data["snapshot"]
+        return dict(scope=data["scope"],messages=data["messages"],report=bool(data["report"]),
+                    reviews=snapshot.get("reviews",{}))
+
+    @app.get("/sessions/{session_id}/evidence/{key}")
+    def source(session_id: str,key: str,client_id: str):
+        snapshot=store.get(session_id,client_id)["snapshot"]
+        evidence=snapshot.get("evidence",{}).get(key)
+        if not evidence:
+            raise HTTPException(404,"Evidence not found.")
+        return dict(**evidence, comparison=snapshot.get("comparison"))
+
+    @app.get("/sessions/{session_id}/report")
+    def report(session_id: str,client_id: str):
+        value=store.get(session_id,client_id)["report"]
+        if not value:
+            raise HTTPException(404,"No saved report.")
+        return PlainTextResponse(value,media_type="text/markdown",
+                                 headers={"Content-Disposition":'attachment; filename="client-report.md"'})
+
+    @app.post("/chat")
+    async def chat(request: Chat):
+        try:
+            scope,revision,previous=store.begin(request,tools)
+        except (PermissionError,FileNotFoundError):
+            return StreamingResponse(iter([packet("refused",text=REFUSAL)]),
+                                     status_code=403,media_type="application/x-ndjson")
+
+        async def stream():
+            active=lambda:store.active(request.session_id,revision)
+            yield packet("progress",text="Continuing from saved evidence." if previous else "Checking the scoped fixture records.")
+            await asyncio.sleep(0)
+            try:
+                if not active():
+                    yield packet("redirected",text="A newer message took over this investigation.")
+                    return
+                for folder in tools.root.iterdir():
+                    if (folder.name!=scope.client_id and folder.is_dir() and (folder/"meta.json").is_file()
+                        and re.search(r"(?<![\w-])"+re.escape(folder.name)+r"(?![\w-])",request.message,re.I)):
+                        yield packet("refused",text=REFUSAL)
+                        return
+                run=Investigation(tools,scope,previous,request.message)
+                comparison=run.search()
+                ga=run.pair("source_medium",source="google",medium="cpc")
+                timeline=run.query("changes",(run.periods[0][0],run.periods[1][1]))
+                events=run.evidence[timeline]["rows"]
+                review=None
+                edit=select_event(request,events,scope,run.periods[1])
+                lower=request.message.lower()
+                if not edit and "report" in lower and run.reviews:
+                    edit=next(reversed(run.reviews.values()))["event"]
+                if edit:
+                    review=run.review(edit,timeline)
+                yield packet("progress",text="Compared Search totals, campaign contributions, GA4 paid traffic and account edits.")
+                drilldowns={}
+
+                async def run_tool(name):
+                    lead=comparison["contributions"]
+                    cid=lead[0]["campaign_id"] if lead else None
+                    if name=="keyword":
+                        ids=run.pair("keyword",campaign_id=cid)
+                    elif name=="landing":
+                        ids=run.pair("landing",source="google",medium="cpc")
+                    elif name=="changes":
+                        return {"event_count":len(events),"source":timeline}
+                    elif name=="source_medium":
+                        ids=ga
+                    else:
+                        ids=run.comparison["source_ids"]
+                    if name in ("keyword","landing","device"):
+                        drilldowns[name]=ids
+                    return {"sources":ids,"totals":[run.evidence[key]["figures"]["total"] for key in ids]}
+
+                for name,terms in {"keyword":("keyword",),"device":("device","mobile","desktop"),
+                                   "landing":("landing","page")}.items():
+                    if any(term in lower for term in terms):
+                        await run_tool(name)
+                if not previous and not drilldowns:
+                    await run_tool("device")
+                if active():
+                    await planner.steps(request.message,{"periods":run.periods,
+                                        "prior_context":bool(previous),
+                                        "existing_evidence":list(previous.get("evidence",{})),
+                                        "selected_edit":edit["change_type"] if edit else None},
+                                        run_tool,active)
+                public=await public_context(lower) if active() and any(
+                    term in lower for term in ("public search","web search","outage")) else None
+                if not active():
+                    yield packet("redirected",text="A newer message took over this investigation.")
+                    return
+                if review:
+                    for check in review["checks"]:
+                        check["activity"]={key:run.activity[key] for key in check["evidence"]}
+                answer=render(run,timeline,ga,review,drilldowns,public,request.message)
+                saved=draft(answer,run) if "report" in lower or "draft" in lower else None
+                final=dict(text=answer,comparison=run.comparison,timeline=events,review=review,
+                           activity=run.activity,report_saved=bool(saved),public=public)
+                if store.publish(request.session_id,revision,run.snapshot(),final,saved):
+                    yield packet("final",**final)
+                else:
+                    yield packet("redirected",text="A newer message took over this investigation.")
+            except PermissionError:
+                yield packet("refused",text=REFUSAL)
+            except FileNotFoundError:
+                yield packet("error",text="A required fixture file is missing. Check the configured data directory.")
+            except ValueError as error:
+                yield packet("error",text=str(error))
+            except (KeyError, TypeError, OSError):
+                yield packet("error",text="Fixture data is incomplete or invalid for this investigation.")
+
+        return StreamingResponse(stream(),media_type="application/x-ndjson",
+                                 headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"})
+
+    return app
+
+
+app=create_app()
