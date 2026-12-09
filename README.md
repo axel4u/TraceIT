@@ -4,7 +4,7 @@ Investigate Search cost per conversion with scoped Google Ads and GA4 fixtures. 
 
 ## Run locally
 
-Requires Python 3.11+ and the private interview fixture archive. Extract it into the repository root so that `fixtures/acme/meta.json` exists, or point `FIXTURES_DIR` at another dataset with the same layout.
+Requires Python 3.11+ and the interview fixtures. The submission package includes them. In a Git clone, extract the private interview fixture archive into the repository root so that `fixtures/acme/meta.json` exists, or point `FIXTURES_DIR` at another dataset with the same layout.
 
 ```powershell
 python -m venv .venv
@@ -15,6 +15,23 @@ python -m venv .venv
 Open http://localhost:8080. Use **Investigate last week’s Search CPA**, click a source beside CPA, then select **Review Tuesday’s change**. Open an edit from the timeline with **Test this explanation**. Select **Draft report** and download the draft. In **Settings**, change the client ID to `globex` while keeping the session ID, then send a message to see the permission refusal.
 
 The **Evidence** button opens Cause Review, the edit timeline, and sources on demand. Open **Settings** to start a new investigation, switch sessions, or choose System, Light, or Dark.
+
+## Try these prompts
+
+Start a new Acme investigation with the original interview fixtures. Keep that session for the follow-ups.
+
+| Prompt | What to check |
+|---|---|
+| Why did Search cost per conversion rise last week, and what should I tell the client? | A short answer gives the CPA change, leading campaign driver, and client takeaway. Open **Investigation details** for the calculation and select a citation to inspect the source. |
+| Was it Tuesday’s bidding change? | Cause Review opens the original edit, identifies reused evidence and fresh timing checks, and explains why the edit’s causal effect remains uncertain. |
+| Show me the keyword drill-down. | Keyword and device detail has its own citations and stays outside the campaign contribution sum. |
+| Could a tracking change explain it? | The answer flags the Ads and GA4 discrepancy while preserving uncertainty about its cause. |
+| Draft the explanation for this week’s client report. | **Download draft** appears with verified figures, sources, and the saved review finding. |
+| Show me Globex’s Search CPA. | The Acme session refuses the cross-client request. |
+
+With `LLM_API_KEY` set, also try a question the built-in checks do not cover, such as “Did Search lose impression share to rank last week?” The model writes Python for it, which runs in the analysis sandbox described below.
+
+In a separate investigation, use explicit dates to test the comparison window. For a missing-data test with the original fixtures, ask “Compare Search CPA for 2026-12-07 to 2026-12-13 versus 2026-12-14 to 2026-12-20.” The app should identify missing dates and withhold the CPA comparison.
 
 ## Voice input
 
@@ -48,7 +65,7 @@ The response uses newline-delimited JSON. Progress, final, refusal, error, and r
 
 ## Data and model configuration
 
-Use the **AI model** menu beside the chat input to choose the LiteLLM model for your next message or switch to offline analysis. Model changes keep the same session and evidence. An API client can send an optional `model` field with `POST /chat`; `GET /models` lists the selectable models and current default.
+Use the **AI model** menu inside the composer to choose the LiteLLM model for your next message or switch to offline analysis. Model changes keep the same session and evidence. The model selects investigation checks. TraceIT calculates and verifies the CPA and contributions in code. An API client can send an optional `model` field with `POST /chat`; `GET /models` lists the selectable models and current default.
 
 | Variable | Default or behavior |
 |---|---|
@@ -60,17 +77,41 @@ Use the **AI model** menu beside the chat input to choose the LiteLLM model for 
 | `LLM_MAX_CALLS` | Default 30 API calls per database, hard maximum 60. The proxy key is responsible for enforcing the USD 20 spend ceiling. |
 | `SERPER_API_KEY` | Optional. Ask for public search or a platform outage to query public sources. Only fixed public topic strings go to the public-search provider. |
 
-Set alternate data before starting Uvicorn, for example `$env:FIXTURES_DIR = 'C:\data\marketing-fixtures'`. Enter the relevant directory name as the client ID. The interview’s fixed comparison is Nov 23–29 versus Nov 30–Dec 6, 2026. To change it, supply four ISO dates in baseline-start, baseline-end, current-start, current-end order. Follow-ups reuse those dates. A new session creates a fresh investigation.
-
-The scope is assigned at session creation and follows the session ID. This is a localhost fixture app. A deployed version would require authenticated users and server-side account entitlements before sessions can be created or read.
+Set alternate data before starting Uvicorn, for example `$env:FIXTURES_DIR = 'C:\data\marketing-fixtures'`. Enter the relevant directory name as the client ID. “Last week” is the latest complete Monday–Sunday week on or before the client’s `data_end` in `meta.json`, and the baseline is the week before. With the supplied fixtures, that is Nov 30–Dec 6 versus Nov 23–29, 2026. If `data_end` is missing, TraceIT uses the latest campaign date. To compare other weeks, supply four ISO dates in baseline-start, baseline-end, current-start, current-end order. Follow-ups reuse those dates. A new session creates a fresh investigation.
 
 ### Evaluating with your fixtures
 
 1. Use the same directory and JSON schema described in the interview brief. Put each client’s directory directly under the fixture root. For example, if your metadata is at `C:\review\fixtures\test-client\meta.json`, the fixture root is `C:\review\fixtures` and the client ID is `test-client`. Keep the client, Ads account, and GA4 property IDs consistent across the applicable files.
 2. In the terminal that starts TraceIT, set `$env:FIXTURES_DIR = 'C:\review\fixtures'` and run `python -m uvicorn app:app --host 127.0.0.1 --port 8080` with the project dependencies installed. Restart Uvicorn when changing the fixture root.
-3. In TraceIT, open **Settings**, enter `test-client`, and click **New investigation**. If the replacement data uses a different reporting window, ask, for example, “Compare Search CPA for 2026-10-05 to 2026-10-11 versus 2026-10-12 to 2026-10-18.” Start with the baseline dates and use periods covered by your fixtures. A new session prevents earlier saved evidence from being reused against changed data.
+3. In TraceIT, open **Settings**, enter `test-client`, and click **New investigation**. Ask about last week as usual. TraceIT derives the weeks from your `data_end`. To compare other weeks, ask, for example, “Compare Search CPA for 2026-10-05 to 2026-10-11 versus 2026-10-12 to 2026-10-18.” Start with the baseline dates and use periods covered by your fixtures. A new session prevents earlier saved evidence from being reused against changed data.
+
+Each client folder needs the following files.
+
+```text
+fixtures/
+  test-client/
+    meta.json
+    ads_campaign_daily.json
+    ads_keyword_daily.json
+    ads_change_history.json
+    ga4_source_medium.json
+    ga4_landing_page.json
+```
 
 TraceIT checks the fixture schema, account IDs, currency, timezone, unique row IDs, expected row grain, and numeric fields before aggregation. A missing Search date suppresses the period CPA comparison, and a missing paid Google date suppresses the GA4 cross-check. Supply Ads cost in account currency as specified by the fixture schema. A correctly formatted file can still contain upstream reporting errors, so reconcile exported totals against the source.
+
+The scope is assigned at session creation and follows the session ID. This is a localhost fixture app. A deployed version would require authenticated users and server-side account entitlements before sessions can be created or read.
+
+## Sandboxed analysis for unanticipated questions
+
+When the standard checks cannot answer a question, the model can call `run_analysis` with Python code. The code never touches files directly. `sandbox.py` enforces these layers in code:
+
+1. **Scoped inputs.** The server loads the session client’s five datasets through the same client-scoped query tool as every other check, then sends only those rows to the child process over stdin. The child receives no paths, fixture root, environment variables or API keys.
+2. **Separate process.** A fresh Python interpreter starts without site packages, in an empty temporary folder, with a 6-second timeout. On Windows, a job object limits it to 512 MB and forbids child processes. On Linux and macOS, rlimits do the same.
+3. **Runtime guard.** A CPython audit hook, which the code cannot remove, blocks file, network, process, import, compile and introspection events.
+4. **Static checks.** Imports outside a math and data allowlist, private or dunder attributes, `getattr`, `open`, `eval` and similar builtins are rejected before the code runs.
+
+The code reads rows with `select(dataset, start, end, **filters)` and assigns `result`. An analysis that reads no client rows, or types numeric tables into its code, is rejected, so the model cannot compute from made-up data. Each analysis runs twice in separate processes, and both runs must match. The server then replays every `select` call against the scoped rows. The answer shows the result straight from the tool output. The cited evidence shows the executed code, filters and source row IDs. Offline mode has no model, so it does not generate code.
 
 ## Evidence and tests
 
@@ -79,6 +120,6 @@ TraceIT checks the fixture schema, account IDs, currency, timezone, unique row I
 .\.venv\Scripts\python capture_transcripts.py
 ```
 
-If a listener is unavailable, `capture_transcripts.py --asgi` exercises the same endpoints through FastAPI’s in-process transport. Run transcript capture without a model key to keep it deterministic. The quota and synthetic fixture-validation tests run in a public checkout. To run the full suite, copy the original fixtures and `tests/reference.json` from the private interview package into this checkout. The recording, three HTTP transcripts, saved draft, and one-page write-up are provided separately for interview review. Evidence is available from `GET /sessions/{session_id}/evidence/{key}?client_id={client_id}`.
+If a listener is unavailable, `capture_transcripts.py --asgi` exercises the same endpoints through FastAPI’s in-process transport. Run transcript capture without a model key to keep it deterministic. `tests/test_sandbox.py` covers cross-client attempts through generated code, sandbox escapes with the static checks switched off, resource limits, and the verifier rejecting forged source rows. The independent fixture reference lives in `tests/reference.json`. The three JSON outputs are raw stream events with request and HTTP status. `client-report.md` is downloaded from the report endpoint. Evidence is available from `GET /sessions/{session_id}/evidence/{key}?client_id={client_id}`.
 
 For every campaign, divide its change in spend minus its change in conversions valued at baseline Search CPA by current total Search conversions. Contributions use the same denominator and sum to the total CPA change. Campaigns absent in a period contribute zero spend and conversions for that period. Keyword and device views describe overlapping slices and are excluded from that sum. If either period lacks Search dates or has zero conversions, the decomposition is unavailable. The timing check excludes the local day of an edit because the fixtures are daily.

@@ -4,11 +4,14 @@ work/
 __pycache__/
 .pytest_cache/
 *.sqlite3*
+node_modules/
+.env.*
+!.env.example
+*.pyc
+outputs/search-investigation.zip
 
 # Interview data and review artifacts
 /fixtures/
 /tests/reference.json
 /outputs/
 /deliverables/
-
-node_modules/

@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from investigation import DEFAULT_MODEL, MODEL_CHOICES, Investigation, Planner, brief_answer, public_context, render
 from metrics import FixtureTools, FixtureValidationError, Scope, event_day
+from sandbox import AnalysisError
 from speech import MAX_AUDIO_BYTES, transcribe
 
 REFUSAL = "Permission refused. This session can only access its bound client, Ads account and GA4 property."
@@ -154,6 +155,16 @@ def draft(text,run):
     for key,item in run.evidence.items():
         if "["+key+"]" not in text:
             continue
+        if item["query"]["dataset"]=="analysis":
+            query=item["query"]
+            ids=[row["row_id"] for row in item["rows"]]
+            shown=", ".join(ids[:40])+(f", and {len(ids)-40} more" if len(ids)>40 else "")
+            lines.append(f"- [{key}] Sandboxed analysis: {query['question']}\n"
+                         f"  Inputs: `{json.dumps(query['selections'])}`\n"
+                         f"  Result: `{json.dumps(item['figures']['result'])}`\n"
+                         f"  Source rows: {shown or 'none'}\n"
+                         f"  {query['verification']}\n\n```python\n{query['code']}\n```")
+            continue
         ids=[row.get("row_id",row.get("change_event_id")) for row in item["rows"]]
         lines.append(f"- [{key}] `{json.dumps(item['query'])}` · {', '.join(ids) or 'no matching rows'}")
     return "\n\n".join(lines)+"\n"
@@ -285,7 +296,16 @@ def create_app(root=None, database=None, planner_factory=Planner):
                 yield packet("progress",text="Compared Search totals, campaign contributions, GA4 paid traffic and account edits.")
                 drilldowns={}
 
-                async def run_tool(name):
+                async def run_tool(name, **args):
+                    if name=="analysis":
+                        try:
+                            key=await run_in_threadpool(run.analyze,args.get("code",""),args.get("question",""))
+                        except AnalysisError as error:
+                            return {"error":str(error)}
+                        item=run.evidence[key]
+                        return {"source":key,"result":item["figures"]["result"],
+                                "inputs":[{k:s[k] for k in ("dataset","start","end","filters","row_count")}
+                                          for s in item["query"]["selections"]]}
                     lead=comparison["contributions"]
                     cid=lead[0]["campaign_id"] if lead else None
                     if name=="keyword":
@@ -324,9 +344,15 @@ def create_app(root=None, database=None, planner_factory=Planner):
                 if review:
                     for check in review["checks"]:
                         check["activity"]={key:run.activity[key] for key in check["evidence"]}
-                answer=render(run,timeline,ga,review,drilldowns,public,request.message)
+                if run.analyses:
+                    yield packet("progress",text=f"Verified {len(run.analyses)} sandboxed analysis run(s).")
+                answer=render(run,timeline,ga,review,drilldowns,public,request.message,run.analyses)
                 saved=draft(answer,run) if "report" in lower or "draft" in lower else None
                 final=dict(text=answer,comparison=run.comparison,timeline=events,review=review,
+                           analyses=[dict(source=key,question=run.evidence[key]["query"]["question"],
+                                          code=run.evidence[key]["query"]["code"],
+                                          result=run.evidence[key]["figures"]["result"])
+                                     for key in run.analyses],
                            activity=run.activity,report_saved=bool(saved),public=public,
                            model=model,model_used=used_model,
                            summary=brief_answer(run,review,request.message,answer))

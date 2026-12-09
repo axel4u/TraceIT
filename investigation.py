@@ -9,8 +9,10 @@ import time
 import httpx
 from openai import AsyncOpenAI, OpenAIError, RateLimitError
 
-from metrics import compare, daterange, event_day, verify
+from metrics import FILES, compare, daterange, event_day, verify
+from sandbox import ALLOWED_MODULES, AnalysisError, run_verified
 
+# Interview fixtures only; used when no client data is available to derive "last week".
 DEFAULT = (("2026-11-23","2026-11-29"),("2026-11-30","2026-12-06"))
 OPS = ("campaign", "keyword", "device", "changes", "source_medium", "landing")
 MODEL_CHOICES = (
@@ -29,13 +31,44 @@ MODEL_CHOICES = (
 DEFAULT_MODEL = "gpt-4.1-mini"
 METHOD = ("(campaign spend change − baseline account CPA × campaign conversion change)"
           " / current account Search conversions. CPA = SUM(cost) / SUM(conversions).")
+ANALYSIS_DATASETS = ("campaign", "keyword", "changes", "source_medium", "landing")
+ANALYSIS_GUIDE = (
+    "For a question the inspect_metrics checks cannot answer, call run_analysis with Python. "
+    "The code runs in an isolated sandbox holding only this session's client rows. Call "
+    "select(dataset, start=None, end=None, **equality_filters) to get rows as dicts; a list value "
+    "means 'one of'. Datasets: campaign (all campaign types: filter campaign_type='SEARCH' for "
+    "Search; fields include cost, conversions, clicks, impressions, conversions_value, device, "
+    "search_impression_share, search_budget_lost_impression_share, search_rank_lost_impression_share), "
+    "keyword (Search only: keyword, match_type, ad_group, device, cost, conversions, clicks, impressions), "
+    "changes (change_event_id, timestamp_utc, local_date, resource_type, resource_name, change_type, "
+    "old_value, new_value), source_medium and landing (GA4: session_source, session_medium, "
+    "landing_page, sessions, key_event_conversions, purchase_revenue; filter session_source='google', "
+    "session_medium='cpc' for paid Google). PERIODS = {'baseline':[start,end],'current':[start,end]}. "
+    "Impression-share fields are fractions per row and are null outside Search campaigns: filter "
+    "campaign_type='SEARCH', skip nulls, and weight shares by impressions (never sum shares). "
+    "Ratios must be ratios of sums. Pass dates and filters to select() rather than filtering in "
+    "Python, so the cited source rows are exactly the rows used. Never type data values into the code: "
+    "every figure must come from select(); code that reads no rows or embeds numeric tables is rejected. "
+    "Imports allowed: " + ", ".join(ALLOWED_MODULES) + ". No files, network, print, classes, "
+    "underscore attributes or getattr. Assign result = a dict of scalars (<=12 keys) or a list of "
+    "<=50 such dicts. The server shows the result, filters, source rows and code to the user, so "
+    "never restate figures yourself."
+)
 PUBLIC_QUERIES = {
     "outage": "Google Ads Google Analytics official status dashboard outage history",
     "bidding": "Google Ads Help Maximize Clicks Target CPA bidding strategies",
 }
 
 
-def periods_for(message, previous):
+def last_full_weeks(end_day):
+    """'Last week' is the latest complete Monday-Sunday week on or before end_day; baseline is the week before."""
+    end = date.fromisoformat(end_day)
+    sunday = end - timedelta(days=(end.weekday() + 1) % 7)
+    weeks = [(sunday - timedelta(days=13), sunday - timedelta(days=7)), (sunday - timedelta(days=6), sunday)]
+    return [[start.isoformat(), stop.isoformat()] for start, stop in weeks]
+
+
+def periods_for(message, previous, default=lambda: [list(p) for p in DEFAULT]):
     dates = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", message)
     if dates:
         if len(dates) != 4:
@@ -45,17 +78,36 @@ def periods_for(message, previous):
         if dates != sorted(dates) or dates[1] >= dates[2]:
             raise ValueError("Supply two ordered, non-overlapping comparison periods.")
         return [dates[:2], dates[2:]]
-    return previous.get("periods", DEFAULT)
+    return previous["periods"] if previous.get("periods") else default()
 
 
 class Investigation:
     def __init__(self, tools, scope, previous, message):
         self.tools, self.scope = tools, scope
-        self.periods = periods_for(message, previous)
+        self.periods = periods_for(message, previous, self.default_periods)
         self.evidence = previous.get("evidence", {}).copy()
         self.reviews = previous.get("reviews", {}).copy() if previous.get("periods")==list(map(list,self.periods)) else {}
         self.activity = {}
         self.comparison = None
+        self.analyses = []
+        self._analysis_inputs = None
+
+    def default_periods(self):
+        """Derive 'last week' from this client's data range instead of a fixed calendar date."""
+        end_day = self.tools.read(self.scope.client_id, "meta").get("data_end")
+        try:
+            if not isinstance(end_day, str) or date.fromisoformat(end_day).isoformat() != end_day:
+                raise ValueError
+        except ValueError:
+            scope = self.scope
+            rows = self.tools.query(
+                scope, client_id=scope.client_id, google_ads_customer_id=scope.google_ads_customer_id,
+                ga4_property=scope.ga4_property, dataset="campaign", start="0001-01-01",
+                end="9999-12-31", search_only=False)["rows"]
+            if not rows:
+                raise ValueError("No campaign data is available to define last week.") from None
+            end_day = max(row["date"] for row in rows)
+        return last_full_weeks(end_day)
 
     def query(self, dataset, period, **filters):
         identity = json.dumps([dataset, period, filters], sort_keys=True)
@@ -118,6 +170,57 @@ class Investigation:
         self.reviews[event["change_event_id"]] = result
         return result
 
+    def analysis_inputs(self):
+        """Load every dataset for this session's client through the scoped query tool."""
+        if self._analysis_inputs is None:
+            scope, data = self.scope, {}
+            for dataset in ANALYSIS_DATASETS:
+                item = self.tools.query(
+                    scope, client_id=scope.client_id, google_ads_customer_id=scope.google_ads_customer_id,
+                    ga4_property=scope.ga4_property, dataset=dataset, start="0001-01-01",
+                    end="9999-12-31", search_only=False)
+                rows = item["rows"]
+                if dataset == "changes":
+                    rows = [dict(row, local_date=event_day(row, scope.timezone)) for row in rows]
+                data[dataset] = dict(file=item["query"]["file"], account_id=item["query"]["account_id"],
+                                     date_field="local_date" if dataset == "changes" else "date",
+                                     id_field="change_event_id" if dataset == "changes" else "row_id",
+                                     rows=rows)
+            self._analysis_inputs = data
+        return self._analysis_inputs
+
+    def analyze(self, code, question=""):
+        """Run model-written code in the sandbox and keep it as cited evidence."""
+        identity = json.dumps(["analysis", code, self.periods], sort_keys=True)
+        key = hashlib.sha256(identity.encode()).hexdigest()[:12]
+        if key in self.evidence:
+            self.activity.setdefault(key, "Reused session evidence")
+        else:
+            data = self.analysis_inputs()
+            periods = dict(baseline=list(self.periods[0]), current=list(self.periods[1]))
+            output = run_verified(code, data, periods, self.scope.currency, self.scope.timezone)
+            selections = [dict(dataset=item["dataset"], file=data[item["dataset"]]["file"],
+                               account_id=data[item["dataset"]]["account_id"], start=item["start"],
+                               end=item["end"], filters=item["filters"], row_count=len(item["row_ids"]))
+                          for item in output["selections"]]
+            starts = [item["start"] for item in selections if item["start"]]
+            ends = [item["end"] for item in selections if item["end"]]
+            query = dict(dataset="analysis", tool="run_analysis", file="Sandboxed analysis (Python)",
+                         client_id=self.scope.client_id,
+                         google_ads_customer_id=self.scope.google_ads_customer_id,
+                         ga4_property=self.scope.ga4_property, question=question[:300],
+                         start=min(starts) if starts else "all data", end=max(ends) if ends else "all data",
+                         periods=periods, selections=selections, code=code,
+                         verification="Executed twice in fresh isolated processes with identical results; "
+                                      "every select() call was replayed on the scoped rows by the server.")
+            rows = [dict(dataset=item["dataset"], row_id=row_id)
+                    for item in output["selections"] for row_id in item["row_ids"]]
+            self.evidence[key] = dict(query=query, rows=rows, figures=dict(result=output["result"]))
+            self.activity[key] = "Fresh sandboxed analysis"
+        if key not in self.analyses:
+            self.analyses.append(key)
+        return key
+
     def snapshot(self):
         return dict(periods=self.periods, evidence=self.evidence, reviews=self.reviews,
                     comparison=self.comparison)
@@ -138,23 +241,41 @@ class Planner:
                     await run_tool(name)
             return
         schema = [{"type":"function","function":{"name":"inspect_metrics",
-                  "description":"Run a scoped data check and summarize available metrics.",
+                  "description":"Run a standard scoped check for the comparison periods. It returns only totals of "
+                  "cost, conversions, clicks and impressions with CPA, CPC and CVR (Ads), or sessions, key events "
+                  "and purchase revenue (GA4), or the edit count (changes). It does not return impression share, "
+                  "conversion value, ROAS, daily trends, per-day or per-edit-window figures, or any other field.",
                   "parameters":{"type":"object","properties":{"dataset":{"type":"string","enum":list(OPS)}},
-                                "required":["dataset"],"additionalProperties":False}}}]
+                                "required":["dataset"],"additionalProperties":False}}},
+                  {"type":"function","function":{"name":"run_analysis",
+                  "description":"Run Python in an isolated sandbox over this client's rows. " + ANALYSIS_GUIDE,
+                  "parameters":{"type":"object","properties":{
+                      "question":{"type":"string","description":"The question this code answers, in plain words."},
+                      "code":{"type":"string","description":"Python that assigns `result`."}},
+                      "required":["question","code"],"additionalProperties":False}}}]
         messages = [
-            {"role":"system","content":"Plan Ads/GA4 checks using inspect_metrics. Choose relevant drill-downs. "
+            {"role":"system","content":"Plan Ads/GA4 checks. The server has already run the Search CPA comparison, "
+             "campaign contributions, GA4 paid cross-check and edit timeline, so do not repeat those checks. "
+             "Use inspect_metrics for keyword, device or landing-page drill-downs. If the question needs any metric "
+             "or cut inspect_metrics does not return, call run_analysis in your first reply, and fix the code if "
+             "the tool returns an error. Never call the same check twice. "
              "Use prior context. Never propose another client, make causal claims, or write user-facing figures. "
              "Finish when further checks are unnecessary."},
             {"role":"user","content":json.dumps({"message":message[:1800],"context":context})},
         ]
         used_model = None
+        seen = {}
+        rounds, repair_pending = 0, False
         async with AsyncOpenAI(api_key=self.key,base_url=self.endpoint, max_retries=0,timeout=12) as llm:
-            for _ in range(3):
+            # Three planning rounds, plus one repair round if the last one ended with a sandbox error.
+            while rounds < 3 or (rounds == 3 and repair_pending):
+                rounds += 1
+                repair_pending = False
                 if not active() or not self.reserve():
                     return used_model
                 try:
                     completion = await llm.chat.completions.create(
-                        model=model, messages=messages, tools=schema, max_completion_tokens=300)
+                        model=model, messages=messages, tools=schema, max_completion_tokens=1200)
                 except RateLimitError:
                     self.reserve(backoff=True)
                     return used_model
@@ -169,14 +290,26 @@ class Planner:
                 for call in calls:
                     try:
                         args = json.loads(call.function.arguments)
-                        name = args["dataset"]
-                        if call.function.name != "inspect_metrics" or set(args)!={"dataset"} or name not in OPS:
-                            raise ValueError
-                        output = await run_tool(name)
+                        if call.function.name == "run_analysis":
+                            if not set(args) <= {"question","code"} or not isinstance(args.get("code"),str):
+                                raise ValueError
+                            output = await run_tool("analysis", code=args["code"],
+                                                    question=str(args.get("question","")))
+                            repair_pending = repair_pending or "error" in output
+                        else:
+                            name = args["dataset"]
+                            if call.function.name != "inspect_metrics" or set(args)!={"dataset"} or name not in OPS:
+                                raise ValueError
+                            if name in seen:
+                                output = {"note":f"{name} was already checked this turn; reuse the earlier result.",
+                                          "sources":seen[name]}
+                            else:
+                                output = await run_tool(name)
+                                seen[name] = output.get("sources", output.get("source"))
                     except (ValueError, KeyError, TypeError):
                         output = {"error":"Invalid scoped tool arguments"}
                     messages.append({"role":"tool","tool_call_id":call.id,
-                                     "content":json.dumps(output)[:1500]})
+                                     "content":json.dumps(output)[:3000]})
         return used_model
 
 
@@ -208,6 +341,40 @@ def number(value, signed=False):
 
 def cite(*ids):
     return " ".join("["+key+"]" for key in ids)
+
+
+def value_text(value):
+    if value is None:
+        return "null"
+    if isinstance(value, (bool, str)):
+        return str(value)
+    if isinstance(value, int):
+        return format(value, ",")
+    text = format(value, ",.4f").rstrip("0").rstrip(".")
+    return "0" if text in ("-0", "") else text
+
+
+def analysis_line(run, key):
+    """Render a sandboxed result straight from the stored tool output."""
+    item = run.evidence[key]
+    query, result = item["query"], item["figures"]["result"]
+    inputs = []
+    for selection in query["selections"]:
+        filters = ", ".join(f"{k}={'/'.join(map(str, v)) if isinstance(v, list) else v}"
+                            for k, v in selection["filters"].items())
+        inputs.append(f"{selection['dataset']} {selection['start'] or 'first date'} to "
+                      f"{selection['end'] or 'last date'}" + (f" where {filters}" if filters else "")
+                      + f" ({selection['row_count']} rows)")
+    if isinstance(result, dict):
+        shown = "; ".join(f"{k} {value_text(v)}" for k, v in result.items())
+    else:
+        shown = " | ".join(", ".join(f"{k} {value_text(v)}" for k, v in row.items()) for row in result[:10])
+        if len(result) > 10:
+            shown += f" | {len(result) - 10} more rows in the cited evidence"
+    question = (query["question"] or "Analysis").rstrip(".?") + "."
+    return (f"**Custom analysis — sandboxed code** · {question} "
+            f"Result: {shown}. Inputs: {'; '.join(inputs) or 'no rows selected'}. "
+            f"Executed code, filters and row IDs are in the cited evidence; display rounds to 4 decimals. {cite(key)}")
 
 
 def missing_query_dates(item):
@@ -263,11 +430,13 @@ def brief_answer(run, review, message, full_answer):
                     ("device", "**Device detail"), ("outage", "**Platform outage"),
                     ("tracking", "**Tracking or attribution change"))
     selected = next((label for term,label in focus_labels if term in question), None)
-    focus = next((line for line in full_answer.split("\n\n") if selected and line.startswith(selected)), None)
+    blocks = full_answer.split("\n\n")
+    focus = next((line for line in blocks if selected and line.startswith(selected)), None)
+    focus = focus or next((line for line in blocks if line.startswith("**Custom analysis")), None)
     return dict(headline=headline, detail=detail, takeaway=takeaway, periods=periods, focus=focus)
 
 
-def render(run, timeline, ga, review, drilldowns, public=None, message=""):
+def render(run, timeline, ga, review, drilldowns, public=None, message="", analyses=()):
     verify(run.evidence,run.comparison)
     current = run.comparison["figures"]
     prior,new = current["baseline"],current["current"]
@@ -335,6 +504,7 @@ def render(run, timeline, ga, review, drilldowns, public=None, message=""):
         summary="; ".join(f"{key} {number(a.get(key))} → {number(b.get(key))}" for key in names)
         lines.append(f"**{label} detail** · {metric}: {summary or 'unavailable'}. "
                      f"This view is excluded from the campaign contribution sum. {cite(*ids)}")
+    lines.extend(analysis_line(run, key) for key in analyses)
     events=run.evidence[timeline]["rows"]
     lines.append(f"**Account edits — cannot be determined from edit history alone.** "
                  f"Open an edit in Cause Review to inspect timing and scope. {cite(timeline)}"

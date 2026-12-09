@@ -354,6 +354,15 @@ export function connectInvestigation() {
           make('pre',JSON.stringify(data.comparison.figures,null,2)));
         panel.append(calculation);
       }
+      if (q.code) {
+        panel.append(make('p',q.verification));
+        const code=make('details');
+        code.open=true;
+        code.append(make('summary','Executed code (isolated sandbox)'),make('pre',q.code));
+        const inputs=make('details');
+        inputs.append(make('summary','Scoped inputs and filters'),make('pre',JSON.stringify(q.selections,null,2)));
+        panel.append(code,inputs);
+      }
       for (const [label,value] of [['Query and exact filters',q],['Computed metrics',data.figures],['Original source records',data.rows]]) {
         const details=make('details');
         details.open=label==='Query and exact filters';

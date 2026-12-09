@@ -15,7 +15,7 @@ def fixture_set(tmp_path):
     folder = root / client_id
     folder.mkdir(parents=True)
     meta = dict(client_id=client_id, google_ads_customer_id="ads-1", ga4_property="ga4-1",
-                currency="USD", timezone="UTC")
+                currency="USD", timezone="UTC", data_start="2026-11-23", data_end="2026-12-06")
     (folder / "meta.json").write_text(json.dumps(meta))
     days = [(date(2026, 11, 23) + timedelta(days=index)).isoformat() for index in range(14)]
     for dataset, name in FILES.items():
@@ -95,3 +95,35 @@ def test_replacement_dates_and_client_use_the_same_schema(fixture_set):
     assert final["comparison"]["figures"]["current"]["cpa"] == 7
     assert "2027-01-03" in final["summary"]["periods"]
     assert "7.00" in final["summary"]["headline"]
+
+
+def shift_all(folder, days):
+    for dataset in ("campaign", "source_medium"):
+        def shift(document):
+            for row in document["rows"]:
+                row["date"] = (date.fromisoformat(row["date"]) + timedelta(days=days)).isoformat()
+        edit(folder, dataset, shift)
+
+
+def test_last_week_follows_the_client_data_range(fixture_set):
+    """Evaluator data may cover other dates: 'last week' comes from meta.json, not a fixed calendar."""
+    folder, client = fixture_set
+    shift_all(folder, 28)
+    meta = json.loads((folder / "meta.json").read_text())
+    meta.update(data_start="2026-12-21", data_end="2027-01-06")  # ends on a Wednesday
+    (folder / "meta.json").write_text(json.dumps(meta))
+    final = chat(client)[-1]
+    assert final["type"] == "final"
+    assert final["summary"]["periods"] == "2026-12-28 to 2027-01-03 vs 2026-12-21 to 2026-12-27"
+    assert final["comparison"]["figures"]["current"]["cpa"] == 5
+
+
+def test_last_week_falls_back_to_latest_campaign_date(fixture_set):
+    folder, client = fixture_set
+    shift_all(folder, -14)
+    meta = json.loads((folder / "meta.json").read_text())
+    del meta["data_end"]
+    (folder / "meta.json").write_text(json.dumps(meta))
+    final = chat(client)[-1]
+    assert final["type"] == "final"
+    assert final["summary"]["periods"] == "2026-11-16 to 2026-11-22 vs 2026-11-09 to 2026-11-15"
