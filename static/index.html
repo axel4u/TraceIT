@@ -15,40 +15,53 @@
 @media(max-width:960px){.shell{padding:20px;gap:15px;grid-template-columns:minmax(0,1.25fr) minmax(295px,1fr)}.top-inner{padding-inline:20px}.hero{padding:23px}.signal{opacity:.6}.inspector{top:86px}}
 @media(max-width:730px){.top{position:static}.top-inner{display:grid;gap:9px;padding:10px 14px}.scope{width:100%}.scope label{min-width:0;flex:1}.scope input,#session{width:100%;min-width:0}.scope button{white-space:nowrap}.shell{display:grid;grid-template-columns:minmax(0,1fr);padding:14px;gap:14px}.workspace{gap:14px}.hero{min-height:188px;padding:19px}.hero h1{font-size:34px}.hero p{max-width:35ch}.hero .signal{opacity:.38}.inspector{position:static}.panel{max-height:none;min-height:180px}.messages{max-height:55vh}.chat-head{padding:12px}.entry{padding:10px}.messages{padding:12px}.metric{grid-template-columns:minmax(80px,auto) minmax(0,1fr) auto}}
 .entry-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}.entry-tools label{font-size:12px;font-weight:700;color:var(--muted)}.entry-tools select{font:inherit;font-size:12px;color:var(--ink);min-height:34px;max-width:100%;background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:4px 8px}.entry-tools select:focus-visible{outline:3px solid #5275ef;outline-offset:2px}.entry-tools small{font-size:11px}
+.top-inner{min-height:62px}.header-actions{display:flex;align-items:center;gap:10px}.settings{position:relative;margin:0;padding:0;border:0}.settings summary{list-style:none;display:flex;align-items:center;gap:7px;padding:7px 11px;border:1px solid var(--line);border-radius:8px}.settings summary::-webkit-details-marker{display:none}.settings[open] summary{color:var(--blue-dark);background:var(--blue-soft)}.settings-panel{position:absolute;right:0;top:calc(100% + 9px);width:min(330px,calc(100vw - 28px));padding:14px;display:grid;gap:10px;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 28px #101d3922;z-index:9}.settings-panel label{display:grid;gap:4px;color:var(--muted);font-size:12px;font-weight:650}.settings-panel input,.settings-panel select{width:100%;min-height:36px;padding:6px 9px;background:var(--paper);border:1px solid var(--line);border-radius:7px;color:var(--ink);font:inherit}.settings-panel #session{width:100%}.settings-panel .scope{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);align-items:end}
+.shell{max-width:1040px;grid-template-columns:minmax(0,1fr);padding-bottom:24px}.shell.has-inspector{max-width:1440px;grid-template-columns:minmax(0,1.7fr) minmax(320px,1fr)}.workspace{gap:15px}.conversation{min-height:220px}.chat-head{min-height:58px}.chat-head .actions{justify-content:flex-end}.chat-head .actions button{min-height:34px}.entry{position:sticky;bottom:0;background:var(--paper);z-index:1;border-radius:0 0 var(--radius) var(--radius)}.entry .status:empty,.voice-status:empty{display:none}.entry-tools{margin:0 0 7px}.inspector-head h2{flex:1}.inspector-head button{min-width:36px;padding:4px 8px}.hero{min-height:210px}.hero h1{max-width:19ch}.hero .actions{margin-top:6px}.messages{max-height:58dvh}.compose #voice{min-height:42px;min-width:42px;padding:8px;color:var(--blue-dark);background:var(--paper)}.compose #voice[aria-pressed="true"]{background:#fff1ee;color:#862e23;border-color:#e9a79b}.voice-status{margin-top:7px;color:var(--muted);font-size:12px}.workspace.is-active .hero{display:none}
+:root[data-theme="dark"]{color-scheme:dark;--ink:#edf2ff;--muted:#b0beda;--line:#334365;--bg:#0c1323;--paper:#17223a;--blue:#496bea;--blue-dark:#b3c4ff;--blue-soft:#23365c;--navy:#111e38;--mint:#82ecd3}
+[data-theme="dark"] button:hover{background:#273a60;color:var(--ink)}[data-theme="dark"] .primary:hover{background:#385bd4;color:white}[data-theme="dark"] .hero .primary:hover{background:#a7f7e5;color:#10283b}[data-theme="dark"] .compose,[data-theme="dark"] .empty,[data-theme="dark"] pre{background:#101b31}[data-theme="dark"] .empty{border-color:var(--line)}[data-theme="dark"] .message.user,[data-theme="dark"] .cite{color:#dce5ff;background:#263961;border-color:#47629e}[data-theme="dark"] .message.error{background:#492c30;color:#ffd0c7}[data-theme="dark"] .message .client-takeaway{background:#163c41;color:#d0fbf1}[data-theme="dark"] .bar{background:#2b3c5f}[data-theme="dark"] .metric.current .bar span{background:#9ab0ff}[data-theme="dark"] .cite:hover{background:#354b80}
+@media(max-width:730px){.top-inner{display:flex;padding:10px 14px}.scope{width:auto}.shell.has-inspector{grid-template-columns:minmax(0,1fr)}.shell{padding-bottom:15px}.hero{min-height:180px}.hero p{max-width:33ch}.inspector{scroll-margin-top:10px}.chat-head .actions{justify-content:flex-start}.entry{position:static}.messages{max-height:50dvh}.compose textarea{padding-inline:7px}}
 @media(prefers-reduced-motion:no-preference){.signal .trace{animation:draw 1.35s cubic-bezier(.22,1,.36,1) both;stroke-dasharray:445;stroke-dashoffset:0}@keyframes draw{from{stroke-dashoffset:445}to{stroke-dashoffset:0}}}
+.message .takeaway{margin-top:12px;padding:11px 13px;border-radius:9px;background:#eaf7f5;color:#173e3b}.message .takeaway p+p{margin-top:4px}.message .answer-details{padding:8px 12px;max-width:74ch}.message .answer-details p{margin-top:8px}.message .answer-details summary{color:var(--blue-dark)}[data-theme="dark"] .message .takeaway{background:#163c41;color:#d0fbf1}
 </style>
 </head>
 <body>
 <header class="top"><div class="top-inner">
   <div class="brand"><span class="brand-mark"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 16h4l3-8 4 11 3-6h4"/></svg></span>TraceIT</div>
-  <div class="scope">
-    <label>Client<input id="client" value="acme" autocomplete="off"></label>
-    <label>Session ID<input id="session" autocomplete="off"></label>
-    <button id="open" type="button">Open session</button>
+  <div class="header-actions">
+    <details class="settings" id="settings"><summary>Settings</summary><div class="settings-panel">
+      <label>Theme <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+      <div class="scope">
+        <label>Client <input id="client" value="acme" autocomplete="off"></label>
+        <label>Session ID <input id="session" autocomplete="off"></label>
+        <button id="open" type="button">Open session</button>
+        <button id="new-session" type="button">New investigation</button>
+      </div>
+    </div></details>
   </div>
 </div></header>
-<div class="shell">
-<main class="workspace">
+<div class="shell" id="shell">
+<main class="workspace" id="workspace">
   <section class="hero" aria-labelledby="title">
     <h1 id="title">What moved Search CPA?</h1>
-    <p>Compare Search performance, test account edits, and draft a client explanation with sources.</p>
+    <p>Investigate performance changes and explain them with evidence.</p>
     <button id="sample" class="primary">Investigate last week
       <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg>
     </button>
     <svg class="signal" viewBox="0 0 400 220" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
-      <path class="guide" d="M0 45h400M0 90h400M0 135h400M0 180h400"/>
-      <path class="trace" d="M0 180h75l30-22h43l42-49h46l34 17 50-71h82"/>
-      <circle cx="190" cy="109" r="4"/><circle cx="270" cy="126" r="4"/><circle cx="320" cy="55" r="5"/>
+      <path class="guide" fill="none" d="M124 110a84 84 0 1 1 168 0 84 84 0 1 1-168 0m22 0a62 62 0 1 1 124 0 62 62 0 1 1-124 0"/>
+      <path class="trace" d="M15 111h104l24-32 33 68 32-104 35 112 28-44h114"/>
+      <circle cx="119" cy="111" r="4"/><circle cx="208" cy="43" r="4"/><circle cx="271" cy="111" r="5"/>
     </svg>
   </section>
   <section id="comparison" class="summary hidden" aria-label="Verified Search CPA comparison"></section>
   <section class="conversation" aria-label="Investigation chat">
-    <header class="chat-head"><h2>Investigation</h2><div class="actions">
-      <button id="tuesday">Tuesday’s bidding change</button>
-      <button id="draft">Draft client report</button>
+    <header class="chat-head"><h2>Investigation</h2><div class="actions hidden" id="followup-actions">
+      <button id="tuesday">Review Tuesday’s change</button>
+      <button id="draft">Draft report</button>
+      <button id="toggle-inspector" aria-controls="sidebar" aria-expanded="false">Evidence</button>
       <a id="download" class="download hidden">Download draft</a>
     </div></header>
-    <div id="starter" class="starter"><strong>Start with a question</strong><p>Run last week’s investigation or ask about a campaign, keyword, device, or landing page.</p></div>
+    <div id="starter" class="starter"><p>Ask about campaign costs, keywords, devices, or landing pages.</p></div>
     <div id="messages" class="messages" role="log" aria-label="Chat messages"></div>
     <div class="entry">
       <div id="status" class="status" role="status"></div>
@@ -57,12 +70,16 @@
         <select id="model" aria-describedby="model-note"><option value="">Server default</option></select>
         <small id="model-note"></small>
       </div>
-      <form id="compose" class="compose"><textarea id="prompt" rows="1" aria-label="Message" placeholder="Ask a question or redirect the investigation…"></textarea><button class="primary">Send <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18 18 6m-8 0h8v8"/></svg></button></form>
+      <form id="compose" class="compose"><textarea id="prompt" rows="1" aria-label="Message" placeholder="Ask a question…"></textarea>
+        <button id="voice" type="button" aria-label="Start dictation" title="Start dictation" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3m-3 0h6"/></svg></button>
+        <button class="primary" id="send">Send</button>
+      </form>
+      <p id="voice-status" class="voice-status" role="status"></p>
     </div>
   </section>
 </main>
-<aside id="sidebar" class="inspector" aria-labelledby="inspect-title">
-  <div class="inspector-head"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h4"/></svg><h2 id="inspect-title">Investigation evidence</h2></div>
+<aside id="sidebar" class="inspector hidden" aria-labelledby="inspect-title">
+  <div class="inspector-head"><h2 id="inspect-title">Evidence</h2><button id="close-inspector" type="button" aria-label="Close evidence" title="Close evidence"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
   <div class="tabs" role="tablist" aria-label="Evidence views">
     <button role="tab" id="tab-review" aria-controls="pane-review" aria-selected="true">Cause Review</button>
     <button role="tab" id="tab-timeline" aria-controls="pane-timeline" aria-selected="false" tabindex="-1">Edit timeline</button>
@@ -88,6 +105,89 @@ let revision = 0;
 const tabNames = ['review', 'timeline', 'evidence'];
 const modelNames = new Map();
 let liveModels = false;
+const systemDark = matchMedia('(prefers-color-scheme: dark)');
+const themeSelect = $('theme');
+const savedTheme = localStorage.getItem('traceit-theme');
+themeSelect.value = ['light','dark','system'].includes(savedTheme) ? savedTheme : 'system';
+
+function applyTheme() {
+  document.documentElement.dataset.theme =
+    themeSelect.value === 'system' ? (systemDark.matches ? 'dark' : 'light') : themeSelect.value;
+}
+themeSelect.addEventListener('change', () => {
+  localStorage.setItem('traceit-theme',themeSelect.value);
+  applyTheme();
+});
+systemDark.addEventListener('change',applyTheme);
+applyTheme();
+
+function toggleInspector(open, restoreFocus = false) {
+  $('sidebar').classList.toggle('hidden',!open);
+  $('shell').classList.toggle('has-inspector',open);
+  $('toggle-inspector').setAttribute('aria-expanded',String(open));
+  if (open && matchMedia('(max-width: 730px)').matches) jump($('sidebar'));
+  if (!open && restoreFocus) $('toggle-inspector').focus();
+}
+
+function configureDictation() {
+  const button = $('voice');
+  const note = $('voice-status');
+  const prompt = $('prompt');
+  let recognition;
+  let failed = false;
+  function setListening(listening) {
+    const label = listening ? 'Stop dictation' : 'Start dictation';
+    button.setAttribute('aria-pressed',String(listening));
+    button.setAttribute('aria-label',label);
+    button.title = label;
+    $('send').disabled = listening;
+  }
+  button.addEventListener('click', () => {
+    const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Speech) {
+      note.textContent = 'This browser does not support dictation. You can still type your question.';
+      return;
+    }
+    if (recognition) {
+      recognition.stop();
+      return;
+    }
+    failed = false;
+    const session = new Speech();
+    recognition = session;
+    session.lang = document.documentElement.lang || 'en';
+    session.interimResults = false;
+    session.onstart = () => { note.textContent = 'Listening…'; };
+    session.onresult = event => {
+      const parts = [];
+      for (let index=event.resultIndex; index<event.results.length; index++) {
+        const row = event.results[index];
+        if (row.isFinal) parts.push(row[0].transcript.trim());
+      }
+      if (parts.length) prompt.value = [prompt.value.trimEnd(),...parts].filter(Boolean).join(' ');
+    };
+    session.onerror = event => {
+      failed = true;
+      note.textContent = ['not-allowed','service-not-allowed'].includes(event.error)
+        ? 'Microphone access is unavailable. Check browser permissions or type your question.'
+        : 'Dictation could not complete. Try again or type your question.';
+    };
+    session.onend = () => {
+      recognition = undefined;
+      setListening(false);
+      if (!failed) note.textContent = 'Dictation ended. Review your text before sending.';
+    };
+    try {
+      session.start();
+      setListening(true);
+      note.textContent = 'Waiting for the microphone…';
+    } catch {
+      recognition = undefined;
+      setListening(false);
+      note.textContent = 'Could not start the microphone. You can still type your question.';
+    }
+  });
+}
 
 async function loadModels() {
   const picker = $('model');
@@ -124,7 +224,7 @@ function selectTab(name, focus = false) {
 }
 
 function revealInspector() {
-  if (matchMedia('(max-width: 730px)').matches) jump($('sidebar'));
+  toggleInspector(true);
 }
 
 function resetReview() {
@@ -154,15 +254,32 @@ function textWithCitations(node, text, scope) {
 }
 function message(text, role, scope) {
   const article = make('article',undefined,'message '+role);
-  let takeaway = false;
-  for (const block of text.split('\n\n')) {
+  function paragraph(block) {
     const p=make('p');
-    if (takeaway) p.classList.add('client-takeaway');
     textWithCitations(p,block,scope);
-    article.append(p);
-    takeaway = block === '**What to tell the client**';
+    return p;
+  }
+  const blocks = text.split('\n\n');
+  const takeawayIndex = blocks.indexOf('**What to tell the client**');
+  if (role==='assistant' && takeawayIndex>=3) {
+    const main = blocks.slice(0,3);
+    const extra = blocks.slice(3,takeawayIndex);
+    const reviewIndex = extra.findIndex(block => block.startsWith('**Cause Review'));
+    if (reviewIndex>=0) main.push(...extra.splice(reviewIndex,1));
+    article.append(...main.map(paragraph));
+    const takeaway = make('div',undefined,'takeaway');
+    takeaway.append(...blocks.slice(takeawayIndex).map(paragraph));
+    article.append(takeaway);
+    if (extra.length) {
+      const details = make('details',undefined,'answer-details');
+      details.append(make('summary','Investigation details'),...extra.map(paragraph));
+      article.append(details);
+    }
+  } else {
+    article.append(...blocks.map(paragraph));
   }
   $('starter').classList.add('hidden');
+  $('workspace').classList.add('is-active');
   $('messages').append(article);
   return article;
 }
@@ -173,8 +290,8 @@ function jump(element) {
 async function showEvidence(id, scope) {
   const panel = $('evidence');
   panel.dataset.selected = id;
+  toggleInspector(true);
   selectTab('evidence', true);
-  revealInspector();
   panel.replaceChildren(make('h3','Source evidence'),make('p','Loading '+id+'…'));
   try {
     const response=await fetch(path(scope,'/evidence/'+id));
@@ -256,6 +373,7 @@ function display(final,scope,addMessage=true) {
     $('messages').scrollTop = article.offsetTop - $('messages').offsetTop;
   }
   showReview(final.review,scope);
+  $('followup-actions').classList.remove('hidden');
   if (final.review) {
     selectTab('review');
     if (addMessage) revealInspector();
@@ -324,6 +442,9 @@ async function restore() {
   const latest=++revision, scope=binding();
   remember(scope);
   $('messages').replaceChildren();
+  $('workspace').classList.remove('is-active');
+  $('followup-actions').classList.add('hidden');
+  toggleInspector(false);
   $('starter').classList.remove('hidden');
   $('comparison').classList.add('hidden');
   resetReview();
@@ -352,14 +473,46 @@ async function restore() {
 }
 $('compose').addEventListener('submit',event => {
   event.preventDefault();
+  if ($('send').disabled) return;
   const text=$('prompt').value;
   $('prompt').value='';
+  $('voice-status').textContent='';
   send(text);
+});
+$('prompt').addEventListener('keydown',event => {
+  if (event.key==='Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    $('compose').requestSubmit();
+  }
 });
 $('sample').onclick=()=>send('Why did Search cost per conversion rise last week, and what should I tell the client?');
 $('tuesday').onclick=()=>send('Was it Tuesday’s bidding change?');
 $('draft').onclick=()=>send('Draft the explanation for this week’s client report.');
-$('open').onclick=restore;
+$('open').onclick=() => {
+  $('settings').open=false;
+  restore();
+};
+$('new-session').onclick=() => {
+  sessionInput.value=crypto.randomUUID().slice(0,12);
+  $('open').click();
+  $('prompt').focus();
+};
+$('toggle-inspector').onclick=() => {
+  toggleInspector($('sidebar').classList.contains('hidden'));
+};
+$('close-inspector').onclick=() => toggleInspector(false,true);
+document.addEventListener('keydown',event => {
+  if (event.key!=='Escape') return;
+  if ($('settings').open) {
+    $('settings').open=false;
+    $('settings').querySelector('summary').focus();
+  } else if (!$('sidebar').classList.contains('hidden')) {
+    toggleInspector(false,true);
+  }
+});
+document.addEventListener('click',event => {
+  if (!$('settings').contains(event.target)) $('settings').open=false;
+});
 $('model').addEventListener('change',event => localStorage.setItem('traceit-model',event.target.value));
 for (const [index,name] of tabNames.entries()) {
   const tab = $('tab-' + name);
@@ -374,6 +527,7 @@ for (const [index,name] of tabNames.entries()) {
 }
 restore();
 loadModels();
+configureDictation();
 </script>
 </body>
 </html>

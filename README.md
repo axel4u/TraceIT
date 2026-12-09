@@ -12,13 +12,15 @@ python -m venv .venv
 .\.venv\Scripts\python -m uvicorn app:app --host 127.0.0.1 --port 8080
 ```
 
-Open http://localhost:8080. Use **Investigate last week**, click a source beside CPA, then select **Was it Tuesday’s bidding change?**. Open an edit from the timeline with **Test this explanation**. Select **Draft client report** and download the draft. Change the client ID to `globex` while keeping the session ID, then send a message to see the permission refusal.
+Open http://localhost:8080. Use **Investigate last week**, click a source beside CPA, then select **Review Tuesday’s change**. Open an edit from the timeline with **Test this explanation**. Select **Draft client report** and download the draft. Change the client ID to `globex` while keeping the session ID, then send a message to see the permission refusal.
 
 ```powershell
 curl.exe -N http://localhost:8080/chat -H "Content-Type: application/json" -d '{"client_id":"acme","session_id":"s-123","message":"What happened to Search CPA last week?"}'
 ```
 
 The response uses newline-delimited JSON. Progress, final, refusal, error, and redirection are distinct event types. A newer accepted turn for the same session supersedes an in-flight turn before publication. The original investigation remains available until the newer one publishes.
+
+The **Evidence** button opens Cause Review, the edit timeline, and sources on demand. Open **Settings** to start a new investigation, switch sessions, or choose System, Light, or Dark. The microphone drafts an editable question through the browser’s speech recognition. It requires browser support and microphone permission, and TraceIT receives the transcript only when you send it.
 
 ## Data and model configuration
 
