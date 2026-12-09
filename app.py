@@ -9,12 +9,14 @@ import re
 import sqlite3
 import time
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from investigation import DEFAULT_MODEL, MODEL_CHOICES, Investigation, Planner, public_context, render
 from metrics import FixtureTools, FixtureValidationError, Scope, event_day
+from speech import MAX_AUDIO_BYTES, transcribe
 
 REFUSAL = "Permission refused. This session can only access its bound client, Ads account and GA4 property."
 
@@ -165,10 +167,45 @@ def create_app(root=None, database=None, planner_factory=Planner):
     default_model = os.getenv("LLM_MODEL", DEFAULT_MODEL)
     choices.setdefault(default_model, default_model)
     live_models = bool(os.getenv("LLM_API_KEY"))
+    voice_dir = os.getenv("TRACEIT_VOICE_MODEL_DIR")
+    voice_available = bool(voice_dir and Path(voice_dir).is_dir())
+    voice_slot = asyncio.Semaphore(1)
 
     @app.get("/")
     def index():
         return FileResponse(Path(__file__).parent/"static"/"index.html")
+
+    @app.get("/trace-object.png")
+    def trace_object():
+        return FileResponse(Path(__file__).parent/"static"/"trace-object.png")
+
+    @app.get("/voice")
+    def voice_status():
+        return {"local": voice_available}
+
+    @app.post("/voice")
+    async def voice(request: Request):
+        if not voice_available:
+            raise HTTPException(503, "Local dictation is unavailable on this installation.")
+        if request.headers.get("content-type") != "application/octet-stream":
+            raise HTTPException(415, "Expected microphone audio.")
+        if voice_slot.locked():
+            raise HTTPException(429, "Dictation is busy. Try again shortly.")
+        async with voice_slot:
+            audio = bytearray()
+            async for chunk in request.stream():
+                if len(audio) + len(chunk) > MAX_AUDIO_BYTES:
+                    raise HTTPException(413, "Record up to 20 seconds at a time.")
+                audio.extend(chunk)
+            if not audio or len(audio) % 2:
+                raise HTTPException(422, "No usable microphone audio was received.")
+            try:
+                transcript = await run_in_threadpool(transcribe, voice_dir, bytes(audio))
+            except (ImportError, OSError, RuntimeError, ValueError):
+                raise HTTPException(503, "The local speech model could not start.") from None
+        if not transcript:
+            raise HTTPException(422, "No speech was recognized. Check your microphone and speak closer to it.")
+        return {"text": transcript}
 
     @app.get("/models")
     def models():

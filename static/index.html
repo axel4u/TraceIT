@@ -1,27 +1,172 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-type="software">
 <head>
 <meta charset="utf-8">
+<meta name="page-type" content="software">
+<meta name="site-kind" content="software">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TraceIT — Search investigations</title>
 <style>
-:root{color-scheme:light;--ink:#18263b;--muted:#55647c;--line:#dfe5ef;--bg:#f3f6fb;--paper:#fff;--blue:#234ddc;--blue-dark:#183eb4;--blue-soft:#edf2ff;--navy:#101d39;--mint:#82ecd3;--radius:14px;font-family:"Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
-*{box-sizing:border-box}body{margin:0;font-size:14px;line-height:1.55}button,input,textarea{font:inherit;color:inherit}button,a{cursor:pointer}button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:36px;border:1px solid var(--line);background:var(--paper);border-radius:8px;padding:7px 12px;font-weight:650}button:hover{border-color:#a8b9e7;color:var(--blue-dark);background:#f8faff}button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid #5275ef;outline-offset:3px}button:disabled{opacity:.5;cursor:default}a{color:var(--blue-dark);text-underline-offset:3px}h1,h2,h3,p{margin:0}h2{font-size:18px;letter-spacing:-.02em}h3{font-size:14px}small,.muted{color:var(--muted)}::selection{color:#102052;background:#cfdcff}textarea{caret-color:var(--blue)}.hidden{display:none!important}
-.top{background:var(--paper);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}.top-inner{max-width:1440px;margin:auto;min-height:72px;padding:12px 32px;display:flex;align-items:center;justify-content:space-between;gap:20px}.brand{display:flex;align-items:center;gap:11px;font-size:22px;font-weight:780;letter-spacing:-.035em;white-space:nowrap}.brand-mark{width:35px;height:35px;border-radius:9px;background:var(--blue);display:grid;place-items:center;color:white}.icon{width:18px;height:18px;flex:none}.scope{display:flex;align-items:end;gap:8px}.scope label{display:grid;gap:3px;font-size:11px;font-weight:700;color:var(--muted)}.scope input{width:115px;min-height:36px;border:1px solid var(--line);border-radius:8px;padding:6px 9px;background:#f8faff;font-size:13px;color:var(--ink)}#session{width:150px}
-.shell{max-width:1440px;margin:auto;padding:28px 32px 0;display:grid;grid-template-columns:minmax(0,1.78fr) minmax(320px,1fr);gap:24px;align-items:start}.workspace{min-width:0;display:grid;gap:20px}.hero{position:relative;isolation:isolate;overflow:hidden;min-height:214px;padding:28px 30px;background:var(--navy);color:#fff;border-radius:var(--radius);display:grid;align-content:center;justify-items:start;gap:10px}.hero h1{font-family:"Bahnschrift","Segoe UI",sans-serif;font-size:clamp(34px,4vw,54px);font-weight:650;letter-spacing:-.04em;line-height:1.05;max-width:16ch;text-wrap:balance}.hero p{color:#d1dcf6;max-width:45ch}.primary{background:var(--blue);color:white;border-color:var(--blue);font-weight:700}.primary:hover{background:var(--blue-dark);border-color:var(--blue-dark);color:white}.hero .primary{margin-top:7px;background:var(--mint);border-color:var(--mint);color:#10283b}.hero .primary:hover{background:#a7f7e5;border-color:#a7f7e5}.signal{position:absolute;right:0;bottom:0;width:53%;height:100%;z-index:-1;pointer-events:none}.signal .guide{stroke:#334a77}.signal .trace{stroke:#81e8d4;fill:none;stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}.signal circle{fill:#101d39;stroke:#8bf0d9;stroke-width:2}.hero:after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,var(--navy) 40%,transparent 82%);pointer-events:none}
-.conversation{min-width:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);min-height:365px}.chat-head{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:15px 19px;border-bottom:1px solid var(--line)}.actions{display:flex;align-items:center;flex-wrap:wrap;gap:7px}.actions button{font-size:12px}.messages{display:grid;align-content:start;gap:14px;min-width:0;padding:19px;max-height:62vh;overflow:auto;scrollbar-color:#becbe3 transparent}.messages:empty{display:none}.starter{margin:0;padding:26px 22px;color:var(--muted);align-self:start}.starter strong{color:var(--ink);font-size:15px}.starter p{margin-top:4px;max-width:58ch}.message{min-width:0;overflow-wrap:anywhere;line-height:1.65}.message p+p{margin-top:9px}.message.assistant{border-top:1px solid var(--line);padding-top:14px;padding-bottom:8px}.message.assistant::before{content:"TraceIT";display:block;font-size:12px;font-weight:800;color:var(--blue-dark);margin-bottom:8px}.message.assistant p{max-width:74ch}.message.user{justify-self:end;max-width:87%;border-radius:12px 12px 3px 12px;background:var(--blue-soft);padding:10px 13px;color:#172c67}.message.error{background:#fff1ee;border-radius:9px;padding:11px 13px;color:#862e23}.message .client-takeaway{background:#eaf7f5;border-radius:10px;padding:12px 14px;color:#173e3b}.cite{display:inline-flex;min-height:24px;font:600 11px ui-monospace,Consolas,monospace;border:1px solid #d3def9;border-radius:5px;background:#f1f5ff;color:#2546a2;padding:3px 5px;margin:1px 3px;vertical-align:baseline;white-space:nowrap}.cite:hover{background:#dbe6ff;color:#17398b}
-.entry{border-top:1px solid var(--line);padding:12px 16px}.status{font-size:12px;color:var(--muted);min-height:18px;margin-bottom:6px}.compose{display:flex;gap:8px;align-items:center;background:#f7f9fd;border:1px solid var(--line);border-radius:10px;padding:5px}.compose:focus-within{border-color:#6c88ea}.compose textarea{flex:1;min-width:0;resize:vertical;min-height:42px;max-height:160px;background:transparent;border:0;outline:none;padding:10px;font-size:14px}.compose textarea::placeholder{color:var(--muted)}.compose button{padding-inline:14px;min-height:41px}.download{font-size:12px;font-weight:700}
-.inspector{position:sticky;top:90px;background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;min-width:0}.inspector-head{padding:15px 18px 10px;display:flex;align-items:center;gap:9px}.inspector-head .icon{color:var(--blue)}.tabs{display:flex;gap:14px;padding:0 18px;border-bottom:1px solid var(--line);overflow-x:auto}.tabs button{min-height:42px;border:0;border-bottom:2px solid transparent;border-radius:0;padding:6px 2px;background:none;font-size:13px;color:var(--muted);white-space:nowrap}.tabs button[aria-selected="true"]{border-bottom-color:var(--blue);color:var(--blue-dark)}.panel{padding:18px;min-height:225px;max-height:calc(100dvh - 210px);overflow:auto;overflow-wrap:anywhere;scrollbar-color:#becbe3 transparent}.panel h3{margin-bottom:5px}.panel p+p{margin-top:7px}.empty{border:1px dashed #cbd6e9;border-radius:11px;padding:17px;background:#f9fbff;color:var(--muted)}.empty strong{display:block;margin-bottom:4px;color:var(--ink)}.verdict{display:inline-block;background:#fff1d4;color:#684707;border-radius:6px;padding:4px 8px;font-size:12px;font-weight:750;margin:3px 0 11px}.section,.check{padding-top:13px;margin-top:13px;border-top:1px solid var(--line)}.check small{font-size:11px}.timeline{display:grid;gap:6px}.event{padding:12px 0;border-bottom:1px solid var(--line);display:grid;gap:5px}.event:last-child{border-bottom:0}.event button{justify-self:start;font-size:12px;margin-top:3px}.event strong{line-height:1.35}.event small{font-variant-numeric:tabular-nums}details{margin:9px 0 0;border:1px solid var(--line);border-radius:8px;padding:8px 10px}summary{cursor:pointer;font-weight:700}pre{margin:9px 0 0;overflow:auto;max-height:300px;background:#f1f5fc;padding:10px;border-radius:6px;font-size:11px}.summary{padding:16px 18px;background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);display:grid;gap:9px}.summary h2{font-size:15px}.metric{display:grid;grid-template-columns:minmax(92px,auto) minmax(0,1fr) auto;gap:9px;align-items:center;font-size:12px}.metric b{font-variant-numeric:tabular-nums}.bar{height:7px;border-radius:6px;background:#edf1fa;overflow:hidden}.bar span{display:block;height:100%;background:#7e96ea;border-radius:6px}.metric.current .bar span{background:var(--blue)}
-@media(max-width:960px){.shell{padding:20px;gap:15px;grid-template-columns:minmax(0,1.25fr) minmax(295px,1fr)}.top-inner{padding-inline:20px}.hero{padding:23px}.signal{opacity:.6}.inspector{top:86px}}
-@media(max-width:730px){.top{position:static}.top-inner{display:grid;gap:9px;padding:10px 14px}.scope{width:100%}.scope label{min-width:0;flex:1}.scope input,#session{width:100%;min-width:0}.scope button{white-space:nowrap}.shell{display:grid;grid-template-columns:minmax(0,1fr);padding:14px;gap:14px}.workspace{gap:14px}.hero{min-height:188px;padding:19px}.hero h1{font-size:34px}.hero p{max-width:35ch}.hero .signal{opacity:.38}.inspector{position:static}.panel{max-height:none;min-height:180px}.messages{max-height:55vh}.chat-head{padding:12px}.entry{padding:10px}.messages{padding:12px}.metric{grid-template-columns:minmax(80px,auto) minmax(0,1fr) auto}}
-.entry-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}.entry-tools label{font-size:12px;font-weight:700;color:var(--muted)}.entry-tools select{font:inherit;font-size:12px;color:var(--ink);min-height:34px;max-width:100%;background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:4px 8px}.entry-tools select:focus-visible{outline:3px solid #5275ef;outline-offset:2px}.entry-tools small{font-size:11px}
-.top-inner{min-height:62px}.header-actions{display:flex;align-items:center;gap:10px}.settings{position:relative;margin:0;padding:0;border:0}.settings summary{list-style:none;display:flex;align-items:center;gap:7px;padding:7px 11px;border:1px solid var(--line);border-radius:8px}.settings summary::-webkit-details-marker{display:none}.settings[open] summary{color:var(--blue-dark);background:var(--blue-soft)}.settings-panel{position:absolute;right:0;top:calc(100% + 9px);width:min(330px,calc(100vw - 28px));padding:14px;display:grid;gap:10px;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 28px #101d3922;z-index:9}.settings-panel label{display:grid;gap:4px;color:var(--muted);font-size:12px;font-weight:650}.settings-panel input,.settings-panel select{width:100%;min-height:36px;padding:6px 9px;background:var(--paper);border:1px solid var(--line);border-radius:7px;color:var(--ink);font:inherit}.settings-panel #session{width:100%}.settings-panel .scope{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);align-items:end}
-.shell{max-width:1040px;grid-template-columns:minmax(0,1fr);padding-bottom:24px}.shell.has-inspector{max-width:1440px;grid-template-columns:minmax(0,1.7fr) minmax(320px,1fr)}.workspace{gap:15px}.conversation{min-height:220px}.chat-head{min-height:58px}.chat-head .actions{justify-content:flex-end}.chat-head .actions button{min-height:34px}.entry{position:sticky;bottom:0;background:var(--paper);z-index:1;border-radius:0 0 var(--radius) var(--radius)}.entry .status:empty,.voice-status:empty{display:none}.entry-tools{margin:0 0 7px}.inspector-head h2{flex:1}.inspector-head button{min-width:36px;padding:4px 8px}.hero{min-height:210px}.hero h1{max-width:19ch}.hero .actions{margin-top:6px}.messages{max-height:58dvh}.compose #voice{min-height:42px;min-width:42px;padding:8px;color:var(--blue-dark);background:var(--paper)}.compose #voice[aria-pressed="true"]{background:#fff1ee;color:#862e23;border-color:#e9a79b}.voice-status{margin-top:7px;color:var(--muted);font-size:12px}.workspace.is-active .hero{display:none}
-:root[data-theme="dark"]{color-scheme:dark;--ink:#edf2ff;--muted:#b0beda;--line:#334365;--bg:#0c1323;--paper:#17223a;--blue:#496bea;--blue-dark:#b3c4ff;--blue-soft:#23365c;--navy:#111e38;--mint:#82ecd3}
-[data-theme="dark"] button:hover{background:#273a60;color:var(--ink)}[data-theme="dark"] .primary:hover{background:#385bd4;color:white}[data-theme="dark"] .hero .primary:hover{background:#a7f7e5;color:#10283b}[data-theme="dark"] .compose,[data-theme="dark"] .empty,[data-theme="dark"] pre{background:#101b31}[data-theme="dark"] .empty{border-color:var(--line)}[data-theme="dark"] .message.user,[data-theme="dark"] .cite{color:#dce5ff;background:#263961;border-color:#47629e}[data-theme="dark"] .message.error{background:#492c30;color:#ffd0c7}[data-theme="dark"] .message .client-takeaway{background:#163c41;color:#d0fbf1}[data-theme="dark"] .bar{background:#2b3c5f}[data-theme="dark"] .metric.current .bar span{background:#9ab0ff}[data-theme="dark"] .cite:hover{background:#354b80}
-@media(max-width:730px){.top-inner{display:flex;padding:10px 14px}.scope{width:auto}.shell.has-inspector{grid-template-columns:minmax(0,1fr)}.shell{padding-bottom:15px}.hero{min-height:180px}.hero p{max-width:33ch}.inspector{scroll-margin-top:10px}.chat-head .actions{justify-content:flex-start}.entry{position:static}.messages{max-height:50dvh}.compose textarea{padding-inline:7px}}
-@media(prefers-reduced-motion:no-preference){.signal .trace{animation:draw 1.35s cubic-bezier(.22,1,.36,1) both;stroke-dasharray:445;stroke-dashoffset:0}@keyframes draw{from{stroke-dashoffset:445}to{stroke-dashoffset:0}}}
-.message .takeaway{margin-top:12px;padding:11px 13px;border-radius:9px;background:#eaf7f5;color:#173e3b}.message .takeaway p+p{margin-top:4px}.message .answer-details{padding:8px 12px;max-width:74ch}.message .answer-details p{margin-top:8px}.message .answer-details summary{color:var(--blue-dark)}[data-theme="dark"] .message .takeaway{background:#163c41;color:#d0fbf1}
+:root{
+  color-scheme:light; --bg:#faf7f1; --paper:#fffdf8; --ink:#292521; --muted:#6b6056;
+  --line:#dfd7cb; --soft:#f1ebe1; --accent:#993f28; --accent-ink:#802f1b; --accent-soft:#f7e7dc;
+  --positive:#e9efe5; --positive-ink:#314532; --danger:#f9e7e3; --danger-ink:#7c281d;
+  --inverse:#fff8ee; --shadow:#3a281816; --thumb:#b6a99b;
+  font-family:"Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--ink)
+}
+:root[data-theme="dark"]{
+  color-scheme:dark; --bg:#1b1916; --paper:#24211d; --ink:#f0e7da; --muted:#beb0a0;
+  --line:#494137; --soft:#312b25; --accent:#f19c7c; --accent-ink:#ffb59a; --accent-soft:#482e24;
+  --positive:#2b392f; --positive-ink:#c9e2c8; --danger:#4a2b25; --danger-ink:#ffc1af;
+  --inverse:#251913; --shadow:#0004; --thumb:#756757
+}
+*{box-sizing:border-box}
+body{margin:0;font-size:15px;line-height:1.55}
+button,input,textarea,select{font:inherit;color:inherit}
+button,a,summary,select{cursor:pointer}
+button{
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;
+  min-height:38px;padding:6px 12px;border:1px solid var(--line);border-radius:8px;
+  background:var(--paper);font-weight:650;transition:background .16s,border-color .16s,transform .16s
+}
+button:hover{background:var(--soft)}
+button:active{transform:translateY(1px)}
+button:disabled{opacity:.55;cursor:default}
+button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,summary:focus-visible{
+  outline:2px solid var(--accent);outline-offset:3px
+}
+h1,h2,h3,p{margin:0}
+h2{font-size:17px;letter-spacing:-.018em}
+h3{font-size:14px}
+a{color:var(--accent-ink);text-underline-offset:3px}
+small,.muted{color:var(--muted)}
+.hidden{display:none!important}
+.icon{width:18px;height:18px;flex:none}
+::selection{background:var(--accent-soft);color:var(--accent-ink)}
+.top{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+.top-inner{max-width:1440px;margin:auto;min-height:64px;padding:10px 30px;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.brand{display:flex;align-items:center;gap:9px;font-size:19px;font-weight:780;letter-spacing:-.025em}
+.brand-mark{display:grid;place-items:center;color:var(--accent-ink)}
+.brand-mark .icon{width:24px;height:24px}
+.header-actions{display:flex;align-items:center;gap:10px}
+.settings{position:relative;margin:0;padding:0;border:0}
+.settings summary{list-style:none;padding:6px 10px;border-radius:7px;font-weight:650;font-size:13px}
+.settings summary:hover,.settings[open] summary{background:var(--soft)}
+.settings summary::-webkit-details-marker{display:none}
+.settings-panel{
+  position:absolute;right:0;top:calc(100% + 12px);width:min(326px,calc(100vw - 24px));
+  padding:14px;display:grid;gap:11px;background:var(--paper);border:1px solid var(--line);
+  border-radius:12px;box-shadow:0 10px 25px var(--shadow)
+}
+.settings-panel label{display:grid;gap:4px;color:var(--muted);font-size:12px;font-weight:650}
+.settings-panel input,.settings-panel select{
+  width:100%;min-height:36px;padding:6px 8px;background:var(--paper);
+  border:1px solid var(--line);border-radius:7px;color:var(--ink);font:inherit
+}
+.scope{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:8px}
+.scope button{font-size:12px;padding-inline:7px}
+.shell{max-width:850px;margin:auto;padding:32px 24px;display:grid;gap:28px;align-items:start}
+.shell.has-inspector{max-width:1330px;grid-template-columns:minmax(0,1.6fr) minmax(315px,1fr)}
+.workspace{min-width:0;display:grid;gap:15px}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;min-height:160px;gap:18px;padding:10px 22px 0}
+.hero h1{font-family:Georgia,serif;font-weight:400;letter-spacing:-.04em;font-size:clamp(35px,5vw,59px);line-height:1.04;text-wrap:balance}
+.hero p{color:var(--muted);margin-top:12px;font-size:15px;max-width:43ch}
+.hero-object{display:block;width:clamp(106px,24vw,234px);height:auto;object-fit:contain}
+.workspace.is-active .hero{display:none}
+.conversation{min-width:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+.chat-head{display:none;align-items:center;justify-content:space-between;gap:9px;flex-wrap:wrap;padding:0 2px 10px;border-bottom:1px solid var(--line)}
+.is-active .chat-head{display:flex}
+.actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.actions button,.download{font-size:12px}
+.starter{order:4;padding:12px 2px}
+.starter button{font-size:13px;min-height:34px;background:transparent}
+.starter button:hover{background:var(--soft)}
+.messages{display:grid;align-content:start;gap:15px;min-width:0;padding:15px 2px;max-height:57dvh;overflow:auto;scrollbar-color:var(--thumb) transparent}
+.messages:empty{display:none}
+.message{min-width:0;overflow-wrap:anywhere;line-height:1.63}
+.message p+p{margin-top:8px}
+.message.assistant{padding:10px 0 13px;border-bottom:1px solid var(--line)}
+.message.assistant::before{content:"TraceIT";display:block;font-size:12px;font-weight:750;color:var(--accent-ink);margin-bottom:7px}
+.message.assistant p{max-width:70ch}
+.message.user{justify-self:end;max-width:87%;background:var(--soft);padding:9px 13px;border-radius:12px}
+.message.error{background:var(--danger);color:var(--danger-ink);padding:10px 12px;border-radius:9px}
+.message .takeaway{margin:12px 0 0;padding:10px 13px;border-radius:8px;background:var(--positive);color:var(--positive-ink)}
+.message .takeaway p+p{margin-top:4px}
+.message .answer-details{margin-top:10px;max-width:70ch}
+.message .answer-details p{margin-top:8px}
+.cite{
+  display:inline-flex;min-height:22px;padding:2px 5px;margin:1px 3px;border-radius:5px;
+  border:1px solid var(--line);background:var(--soft);color:var(--accent-ink);
+  font:600 11px ui-monospace,Consolas,monospace;vertical-align:baseline;white-space:nowrap
+}
+.cite:hover{background:var(--accent-soft)}
+.entry{min-width:0;padding:2px 0;position:sticky;bottom:0;background:var(--bg);z-index:1}
+.status,.voice-status{color:var(--muted);font-size:12px;margin:4px 2px}
+.voice-status.has-error{color:var(--danger-ink)}
+.status:empty,.voice-status:empty{display:none}
+.compose{
+  display:grid;background:var(--paper);border:1px solid var(--line);
+  border-radius:15px;padding:7px 9px;box-shadow:0 4px 14px var(--shadow)
+}
+.compose:focus-within{border-color:var(--accent)}
+.compose textarea{
+  width:100%;min-width:0;min-height:56px;max-height:180px;padding:11px 9px 6px;
+  resize:vertical;background:transparent;border:0;outline:none;caret-color:var(--accent)
+}
+.compose textarea:focus-visible{outline:0}
+.compose textarea::placeholder{color:var(--muted)}
+.compose-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 0 0}
+.entry-tools,.send-tools{display:flex;align-items:center;gap:6px;min-width:0}
+.entry-tools select{
+  max-width:100%;min-height:34px;border:0;border-radius:6px;padding:4px 6px;
+  background:var(--paper);font-size:13px;color:var(--muted)
+}
+#model-note{padding:0 8px}
+.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+.compose #voice{min-width:38px;padding:7px;color:var(--ink)}
+.compose #voice[aria-pressed="true"]{background:var(--danger);color:var(--danger-ink)}
+.primary{background:var(--accent);border-color:var(--accent);color:var(--inverse)}
+.primary:hover{background:var(--accent-ink);border-color:var(--accent-ink);color:var(--inverse)}
+.inspector{position:sticky;top:82px;background:var(--paper);border:1px solid var(--line);border-radius:12px;overflow:hidden;min-width:0}
+.inspector-head{display:flex;align-items:center;gap:9px;padding:12px 15px 4px}
+.inspector-head h2{flex:1}
+.inspector-head button{min-width:33px;min-height:33px;padding:4px}
+.tabs{display:flex;gap:14px;padding:0 15px;border-bottom:1px solid var(--line);overflow-x:auto}
+.tabs button{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;padding:5px 1px;color:var(--muted);white-space:nowrap;font-size:13px}
+.tabs button[aria-selected="true"]{border-bottom-color:var(--accent);color:var(--accent-ink)}
+.panel{padding:16px;min-height:160px;max-height:calc(100dvh - 190px);overflow:auto;overflow-wrap:anywhere;scrollbar-color:var(--thumb) transparent}
+.panel h3{margin-bottom:4px}
+.panel p+p{margin-top:6px}
+.empty{border-radius:8px;padding:12px;background:var(--soft);color:var(--muted)}
+.empty strong{display:block;margin-bottom:3px;color:var(--ink)}
+.verdict{display:inline-block;background:var(--accent-soft);color:var(--accent-ink);border-radius:5px;padding:3px 7px;font-size:12px;font-weight:700;margin:4px 0 8px}
+.section,.check{padding-top:11px;margin-top:11px;border-top:1px solid var(--line)}
+.check small{font-size:11px}
+.timeline{display:grid;gap:5px}
+.event{padding:11px 0;border-bottom:1px solid var(--line);display:grid;gap:4px}
+.event:last-child{border-bottom:0}
+.event button{justify-self:start;font-size:12px;margin-top:3px}
+.event small,.metric b{font-variant-numeric:tabular-nums}
+details{border:1px solid var(--line);border-radius:7px;padding:7px 9px;margin:8px 0 0}
+summary{font-weight:680;color:var(--accent-ink)}
+pre{margin:8px 0 0;overflow:auto;max-height:300px;background:var(--soft);padding:10px;border-radius:6px;font-size:11px}
+.summary{display:grid;gap:7px;padding:0 2px 12px;border-bottom:1px solid var(--line)}
+.summary h2{font-size:14px}
+.metric{display:grid;grid-template-columns:minmax(92px,auto) minmax(0,1fr) auto;gap:8px;align-items:center;font-size:12px}
+.bar{height:4px;border-radius:5px;background:var(--soft);overflow:hidden}
+.bar span{display:block;height:100%;background:var(--thumb);border-radius:5px}
+.metric.current .bar span{background:var(--accent)}
+@media(max-width:760px){
+  .top-inner{min-height:56px;padding-inline:15px}.shell,.shell.has-inspector{grid-template-columns:minmax(0,1fr);padding:21px 14px;gap:16px}
+  .hero{min-height:140px;padding:8px 5px 0;gap:4px}.hero h1{font-size:36px}.hero p{font-size:13px;margin-top:8px}
+  .hero-object{width:98px}.inspector{position:static;scroll-margin-top:64px}.panel{max-height:none}
+  .messages{max-height:52dvh}.entry{position:static}.chat-head{gap:7px}.chat-head .actions{gap:4px}
+}
+@media(max-width:345px){.hero h1{font-size:31px}.hero-object{width:75px}}
+@media(prefers-reduced-motion:no-preference){
+  .hero-object{animation:arrive .65s cubic-bezier(.2,.75,.3,1) both}
+  @keyframes arrive{from{transform:translateY(8px);opacity:.65}to{transform:translateY(0);opacity:1}}
+}
 </style>
 </head>
 <body>
@@ -42,16 +187,11 @@
 <div class="shell" id="shell">
 <main class="workspace" id="workspace">
   <section class="hero" aria-labelledby="title">
-    <h1 id="title">What moved Search CPA?</h1>
-    <p>Investigate performance changes and explain them with evidence.</p>
-    <button id="sample" class="primary">Investigate last week
-      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg>
-    </button>
-    <svg class="signal" viewBox="0 0 400 220" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
-      <path class="guide" fill="none" d="M124 110a84 84 0 1 1 168 0 84 84 0 1 1-168 0m22 0a62 62 0 1 1 124 0 62 62 0 1 1-124 0"/>
-      <path class="trace" d="M15 111h104l24-32 33 68 32-104 35 112 28-44h114"/>
-      <circle cx="119" cy="111" r="4"/><circle cx="208" cy="43" r="4"/><circle cx="271" cy="111" r="5"/>
-    </svg>
+    <div>
+      <h1 id="title">What moved Search CPA?</h1>
+      <p>Follow the change from campaigns to source records.</p>
+    </div>
+    <img class="hero-object" src="/trace-object.png" alt="" width="480" height="400">
   </section>
   <section id="comparison" class="summary hidden" aria-label="Verified Search CPA comparison"></section>
   <section class="conversation" aria-label="Investigation chat">
@@ -61,18 +201,23 @@
       <button id="toggle-inspector" aria-controls="sidebar" aria-expanded="false">Evidence</button>
       <a id="download" class="download hidden">Download draft</a>
     </div></header>
-    <div id="starter" class="starter"><p>Ask about campaign costs, keywords, devices, or landing pages.</p></div>
+    <div id="starter" class="starter"><button id="sample">Investigate last week’s Search CPA</button></div>
     <div id="messages" class="messages" role="log" aria-label="Chat messages"></div>
     <div class="entry">
       <div id="status" class="status" role="status"></div>
-      <div class="entry-tools">
-        <label for="model">AI model</label>
-        <select id="model" aria-describedby="model-note"><option value="">Server default</option></select>
+      <form id="compose" class="compose">
+        <textarea id="prompt" rows="2" aria-label="Message" placeholder="Ask about campaign performance…"></textarea>
+        <div class="compose-footer">
+          <div class="entry-tools">
+            <label for="model" class="visually-hidden">AI model</label>
+            <select id="model" aria-describedby="model-note"><option value="">Server default</option></select>
+          </div>
+          <div class="send-tools">
+            <button id="voice" type="button" aria-label="Start dictation" title="Start dictation" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3m-3 0h6"/></svg></button>
+            <button class="primary" id="send">Send</button>
+          </div>
+        </div>
         <small id="model-note"></small>
-      </div>
-      <form id="compose" class="compose"><textarea id="prompt" rows="1" aria-label="Message" placeholder="Ask a question…"></textarea>
-        <button id="voice" type="button" aria-label="Start dictation" title="Start dictation" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3m-3 0h6"/></svg></button>
-        <button class="primary" id="send">Send</button>
       </form>
       <p id="voice-status" class="voice-status" role="status"></p>
     </div>
@@ -133,8 +278,21 @@ function configureDictation() {
   const button = $('voice');
   const note = $('voice-status');
   const prompt = $('prompt');
+  const Audio = window.AudioContext || window.webkitAudioContext;
+  const windowsHelp = /Windows/.test(navigator.userAgent) ? ' You can also focus the message box and press Win + H.' : '';
+  let localVoice = false;
+  fetch('/voice').then(response => response.json())
+    .then(config => { localVoice = config.local === true; }).catch(() => {});
   let recognition;
+  let finishLocal;
   let failed = false;
+  function say(text, error = false) {
+    note.textContent = text;
+    note.classList.toggle('has-error',error);
+  }
+  function addTranscript(text) {
+    if (text) prompt.value = [prompt.value.trimEnd(),text].filter(Boolean).join(' ');
+  }
   function setListening(listening) {
     const label = listening ? 'Stop dictation' : 'Start dictation';
     button.setAttribute('aria-pressed',String(listening));
@@ -142,14 +300,118 @@ function configureDictation() {
     button.title = label;
     $('send').disabled = listening;
   }
-  button.addEventListener('click', () => {
-    const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!Speech) {
-      note.textContent = 'This browser does not support dictation. You can still type your question.';
+  async function recordLocally() {
+    const startRevision = revision;
+    const sampleRate = 16000;
+    const maxSamples = 20 * sampleRate;
+    const chunks = [];
+    let size = 0;
+    let microphone, context, timer, url;
+    button.disabled = true;
+    say('Opening the microphone…');
+    try {
+      context = new Audio({sampleRate});
+      const resumed = context.resume();
+      microphone = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1}});
+      await resumed;
+      if (context.sampleRate !== sampleRate || !context.audioWorklet) throw Error('Unsupported audio capture');
+      url = URL.createObjectURL(new Blob([`
+        class TraceCapture extends AudioWorkletProcessor {
+          process(inputs) {
+            const channel = inputs[0]?.[0];
+            if (channel) {
+              const output = new ArrayBuffer(channel.length * 2);
+              const pcm = new DataView(output);
+              for (let i=0; i<channel.length; i++) {
+                const sample = Math.max(-1,Math.min(1,channel[i]));
+                pcm.setInt16(i*2,sample * (sample < 0 ? 32768 : 32767),true);
+              }
+              this.port.postMessage(output,[output]);
+            }
+            return true;
+          }
+        }
+        registerProcessor('trace-capture',TraceCapture);
+      `],{type:'text/javascript'}));
+      await context.audioWorklet.addModule(url);
+      const capture = new AudioWorkletNode(context,'trace-capture');
+      const source = context.createMediaStreamSource(microphone);
+      const silence = context.createGain();
+      silence.gain.value = 0;
+      source.connect(capture).connect(silence).connect(context.destination);
+      finishLocal = async () => {
+        finishLocal = undefined;
+        clearTimeout(timer);
+        microphone.getTracks().forEach(track => track.stop());
+        button.disabled = true;
+        setListening(false);
+        $('send').disabled = true;
+        try {
+          await context.close();
+          say('Transcribing on this device…');
+          const response = await fetch('/voice',{
+            method:'POST', headers:{'Content-Type':'application/octet-stream'},
+            body:new Blob(chunks), signal:AbortSignal.timeout(20000)
+          });
+          const result = await response.json();
+          if (!response.ok) {
+            say((typeof result.detail==='string' ? result.detail : 'Local dictation failed.')+windowsHelp,true);
+          } else if (startRevision === revision) {
+            addTranscript(result.text);
+            say('Review the transcript before sending.');
+            prompt.focus();
+          } else {
+            say('');
+          }
+        } catch {
+          say('Local transcription did not finish. Try a shorter recording.'+windowsHelp,true);
+        } finally {
+          button.disabled = false;
+          $('send').disabled = false;
+        }
+      };
+      capture.port.onmessage = event => {
+        if (!finishLocal) return;
+        const remaining = maxSamples - size;
+        const chunk = event.data.slice(0,remaining*2);
+        size += chunk.byteLength/2;
+        chunks.push(chunk);
+        if (size >= maxSamples) finishLocal();
+      };
+      timer = setTimeout(() => finishLocal?.(),20000);
+      setListening(true);
+      say('Recording on this device. Press the mic again to stop.');
+    } catch (error) {
+      microphone?.getTracks().forEach(track => track.stop());
+      if (context && context.state !== 'closed') await context.close();
+      const message = {
+        NotAllowedError:'Microphone permission was denied. Allow access for this site.',
+        NotFoundError:'No microphone was found. Connect one and try again.',
+        NotReadableError:'The microphone is busy or unavailable.',
+      }[error.name] || 'This browser could not start local recording.';
+      say(message+windowsHelp,true);
+      setListening(false);
+    } finally {
+      if (url) URL.revokeObjectURL(url);
+      button.disabled = false;
+    }
+  }
+  button.addEventListener('click', async () => {
+    if (finishLocal) {
+      await finishLocal();
       return;
     }
     if (recognition) {
       recognition.stop();
+      return;
+    }
+    if (Audio && navigator.mediaDevices?.getUserMedia && localVoice) {
+      await recordLocally();
+      return;
+    }
+    const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Speech) {
+      say('This browser does not support dictation.'+windowsHelp,true);
       return;
     }
     failed = false;
@@ -157,34 +419,39 @@ function configureDictation() {
     recognition = session;
     session.lang = document.documentElement.lang || 'en';
     session.interimResults = false;
-    session.onstart = () => { note.textContent = 'Listening…'; };
+    session.onstart = () => say('Listening…');
     session.onresult = event => {
       const parts = [];
       for (let index=event.resultIndex; index<event.results.length; index++) {
         const row = event.results[index];
         if (row.isFinal) parts.push(row[0].transcript.trim());
       }
-      if (parts.length) prompt.value = [prompt.value.trimEnd(),...parts].filter(Boolean).join(' ');
+      addTranscript(parts.join(' '));
     };
     session.onerror = event => {
       failed = true;
-      note.textContent = ['not-allowed','service-not-allowed'].includes(event.error)
-        ? 'Microphone access is unavailable. Check browser permissions or type your question.'
-        : 'Dictation could not complete. Try again or type your question.';
+      const message = {
+        'not-allowed':'Microphone permission was denied. Allow access for this site.',
+        'service-not-allowed':'This browser blocks its speech recognition service.',
+        'audio-capture':'No usable microphone was found.',
+        'network':'The browser’s speech service could not connect.',
+        'no-speech':'No speech was recognized. Speak a little closer to the microphone.',
+      }[event.error] || 'The browser could not complete dictation.';
+      say(message+windowsHelp,true);
     };
     session.onend = () => {
       recognition = undefined;
       setListening(false);
-      if (!failed) note.textContent = 'Dictation ended. Review your text before sending.';
+      if (!failed) say('Dictation ended. Review your text before sending.');
     };
     try {
       session.start();
       setListening(true);
-      note.textContent = 'Waiting for the microphone…';
+      say('Waiting for the microphone…');
     } catch {
       recognition = undefined;
       setListening(false);
-      note.textContent = 'Could not start the microphone. You can still type your question.';
+      say('Could not start the microphone.'+windowsHelp,true);
     }
   });
 }
