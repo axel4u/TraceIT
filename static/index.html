@@ -2,36 +2,69 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Search Investigation</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TraceIT — Search investigations</title>
 <style>
-:root{color-scheme:light;--ink:#142a2a;--quiet:#536863;--line:#d6e0db;--mint:#dbefe4;--accent:#16634d;--paper:#f6f8f4}*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.55 "Segoe UI",system-ui,sans-serif}button,input,textarea{font:inherit}button,a{cursor:pointer}button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #218970;outline-offset:3px}header{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:16px 4vw;background:#132f2a;color:#fff}header strong{font-size:21px;letter-spacing:-.5px}header button{color:white;background:transparent;border-color:#74938a}button{border:1px solid var(--line);background:white;color:var(--ink);border-radius:8px;padding:8px 12px;text-align:left}button:hover{background:var(--mint);color:var(--ink)}.scope{display:flex;align-items:end;gap:8px;flex-wrap:wrap}.scope label{font-size:12px;display:grid;gap:2px;color:#e0eee9}.scope input{width:112px;color:white;background:#25453e;border:1px solid #74938a;border-radius:6px;padding:5px 8px}.layout{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(310px,1fr);max-width:1400px;margin:auto;min-height:calc(100vh - 76px)}main{min-width:0;padding:34px clamp(20px,4vw,54px);display:flex;flex-direction:column;gap:20px}aside{min-width:0;border-left:1px solid var(--line);background:#fff;padding:28px;overflow-wrap:anywhere}h1,h2,h3,p{margin:0}h1{font:500 clamp(32px,4vw,50px)/1.02 Georgia,serif;letter-spacing:-1.5px}h2{font:500 29px/1.15 Georgia,serif;margin-bottom:10px}h3{font-size:14px;margin-bottom:7px}.sub,.muted,small{color:var(--quiet)}.head{display:grid;gap:8px}.actions{display:flex;gap:8px;flex-wrap:wrap}.actions button{font-size:13px}.messages{display:grid;gap:12px}.message{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px;overflow-wrap:anywhere}.message.user{justify-self:end;max-width:88%;background:var(--mint)}.message p+p{margin-top:10px}.message.error{border-color:#e6ba9e;background:#fff7ed}.cite{font:600 11px ui-monospace,monospace;padding:2px 6px;background:#e8f4ee;color:#145640;border:0;margin:1px 2px;vertical-align:baseline}.compose{display:flex;gap:8px;align-items:stretch;position:sticky;bottom:0;background:var(--paper);padding:10px 0}.compose textarea{min-height:50px;flex:1;border-radius:10px;border:1px solid #9cb3aa;background:white;padding:12px;resize:vertical}.primary{background:var(--accent);color:white;border:0;font-weight:600}.status{min-height:24px;font-size:13px;color:var(--quiet)}.section{border-top:1px solid var(--line);padding-top:16px;margin-top:16px}.timeline{display:grid;gap:8px;margin-top:9px}.event{display:grid;gap:4px;background:#f6f8f4;padding:10px;border-radius:8px}.event button{justify-self:start;font-size:12px}.verdict{display:inline-block;background:#f4edcf;color:#59491b;padding:4px 9px;border-radius:5px;font-weight:600;margin:4px 0 10px}.check{padding:8px 0;border-bottom:1px solid var(--line)}pre{overflow:auto;background:#f3f6f3;padding:10px;border-radius:7px;font-size:11px;max-height:315px}details{margin-top:8px}summary{cursor:pointer}.hidden{display:none!important}a{color:#16634d}@media(max-width:850px){.layout{display:block}aside{border-left:0;border-top:1px solid var(--line)}header{align-items:flex-start}main{padding:22px 18px}}
+:root{color-scheme:light;--ink:#18263b;--muted:#55647c;--line:#dfe5ef;--bg:#f3f6fb;--paper:#fff;--blue:#234ddc;--blue-dark:#183eb4;--blue-soft:#edf2ff;--navy:#101d39;--mint:#82ecd3;--radius:14px;font-family:"Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+*{box-sizing:border-box}body{margin:0;font-size:14px;line-height:1.55}button,input,textarea{font:inherit;color:inherit}button,a{cursor:pointer}button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:36px;border:1px solid var(--line);background:var(--paper);border-radius:8px;padding:7px 12px;font-weight:650}button:hover{border-color:#a8b9e7;color:var(--blue-dark);background:#f8faff}button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid #5275ef;outline-offset:3px}button:disabled{opacity:.5;cursor:default}a{color:var(--blue-dark);text-underline-offset:3px}h1,h2,h3,p{margin:0}h2{font-size:18px;letter-spacing:-.02em}h3{font-size:14px}small,.muted{color:var(--muted)}::selection{color:#102052;background:#cfdcff}textarea{caret-color:var(--blue)}.hidden{display:none!important}
+.top{background:var(--paper);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}.top-inner{max-width:1440px;margin:auto;min-height:72px;padding:12px 32px;display:flex;align-items:center;justify-content:space-between;gap:20px}.brand{display:flex;align-items:center;gap:11px;font-size:22px;font-weight:780;letter-spacing:-.035em;white-space:nowrap}.brand-mark{width:35px;height:35px;border-radius:9px;background:var(--blue);display:grid;place-items:center;color:white}.icon{width:18px;height:18px;flex:none}.scope{display:flex;align-items:end;gap:8px}.scope label{display:grid;gap:3px;font-size:11px;font-weight:700;color:var(--muted)}.scope input{width:115px;min-height:36px;border:1px solid var(--line);border-radius:8px;padding:6px 9px;background:#f8faff;font-size:13px;color:var(--ink)}#session{width:150px}
+.shell{max-width:1440px;margin:auto;padding:28px 32px 0;display:grid;grid-template-columns:minmax(0,1.78fr) minmax(320px,1fr);gap:24px;align-items:start}.workspace{min-width:0;display:grid;gap:20px}.hero{position:relative;isolation:isolate;overflow:hidden;min-height:214px;padding:28px 30px;background:var(--navy);color:#fff;border-radius:var(--radius);display:grid;align-content:center;justify-items:start;gap:10px}.hero h1{font-family:"Bahnschrift","Segoe UI",sans-serif;font-size:clamp(34px,4vw,54px);font-weight:650;letter-spacing:-.04em;line-height:1.05;max-width:16ch;text-wrap:balance}.hero p{color:#d1dcf6;max-width:45ch}.primary{background:var(--blue);color:white;border-color:var(--blue);font-weight:700}.primary:hover{background:var(--blue-dark);border-color:var(--blue-dark);color:white}.hero .primary{margin-top:7px;background:var(--mint);border-color:var(--mint);color:#10283b}.hero .primary:hover{background:#a7f7e5;border-color:#a7f7e5}.signal{position:absolute;right:0;bottom:0;width:53%;height:100%;z-index:-1;pointer-events:none}.signal .guide{stroke:#334a77}.signal .trace{stroke:#81e8d4;fill:none;stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}.signal circle{fill:#101d39;stroke:#8bf0d9;stroke-width:2}.hero:after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,var(--navy) 40%,transparent 82%);pointer-events:none}
+.conversation{min-width:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);min-height:365px}.chat-head{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:15px 19px;border-bottom:1px solid var(--line)}.actions{display:flex;align-items:center;flex-wrap:wrap;gap:7px}.actions button{font-size:12px}.messages{display:grid;align-content:start;gap:14px;min-width:0;padding:19px;max-height:62vh;overflow:auto;scrollbar-color:#becbe3 transparent}.messages:empty{display:none}.starter{margin:0;padding:26px 22px;color:var(--muted);align-self:start}.starter strong{color:var(--ink);font-size:15px}.starter p{margin-top:4px;max-width:58ch}.message{min-width:0;overflow-wrap:anywhere;line-height:1.65}.message p+p{margin-top:9px}.message.assistant{border-top:1px solid var(--line);padding-top:14px;padding-bottom:8px}.message.assistant::before{content:"TraceIT";display:block;font-size:12px;font-weight:800;color:var(--blue-dark);margin-bottom:8px}.message.assistant p{max-width:74ch}.message.user{justify-self:end;max-width:87%;border-radius:12px 12px 3px 12px;background:var(--blue-soft);padding:10px 13px;color:#172c67}.message.error{background:#fff1ee;border-radius:9px;padding:11px 13px;color:#862e23}.message .client-takeaway{background:#eaf7f5;border-radius:10px;padding:12px 14px;color:#173e3b}.cite{display:inline-flex;min-height:24px;font:600 11px ui-monospace,Consolas,monospace;border:1px solid #d3def9;border-radius:5px;background:#f1f5ff;color:#2546a2;padding:3px 5px;margin:1px 3px;vertical-align:baseline;white-space:nowrap}.cite:hover{background:#dbe6ff;color:#17398b}
+.entry{border-top:1px solid var(--line);padding:12px 16px}.status{font-size:12px;color:var(--muted);min-height:18px;margin-bottom:6px}.compose{display:flex;gap:8px;align-items:center;background:#f7f9fd;border:1px solid var(--line);border-radius:10px;padding:5px}.compose:focus-within{border-color:#6c88ea}.compose textarea{flex:1;min-width:0;resize:vertical;min-height:42px;max-height:160px;background:transparent;border:0;outline:none;padding:10px;font-size:14px}.compose textarea::placeholder{color:var(--muted)}.compose button{padding-inline:14px;min-height:41px}.download{font-size:12px;font-weight:700}
+.inspector{position:sticky;top:90px;background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;min-width:0}.inspector-head{padding:15px 18px 10px;display:flex;align-items:center;gap:9px}.inspector-head .icon{color:var(--blue)}.tabs{display:flex;gap:14px;padding:0 18px;border-bottom:1px solid var(--line);overflow-x:auto}.tabs button{min-height:42px;border:0;border-bottom:2px solid transparent;border-radius:0;padding:6px 2px;background:none;font-size:13px;color:var(--muted);white-space:nowrap}.tabs button[aria-selected="true"]{border-bottom-color:var(--blue);color:var(--blue-dark)}.panel{padding:18px;min-height:225px;max-height:calc(100dvh - 210px);overflow:auto;overflow-wrap:anywhere;scrollbar-color:#becbe3 transparent}.panel h3{margin-bottom:5px}.panel p+p{margin-top:7px}.empty{border:1px dashed #cbd6e9;border-radius:11px;padding:17px;background:#f9fbff;color:var(--muted)}.empty strong{display:block;margin-bottom:4px;color:var(--ink)}.verdict{display:inline-block;background:#fff1d4;color:#684707;border-radius:6px;padding:4px 8px;font-size:12px;font-weight:750;margin:3px 0 11px}.section,.check{padding-top:13px;margin-top:13px;border-top:1px solid var(--line)}.check small{font-size:11px}.timeline{display:grid;gap:6px}.event{padding:12px 0;border-bottom:1px solid var(--line);display:grid;gap:5px}.event:last-child{border-bottom:0}.event button{justify-self:start;font-size:12px;margin-top:3px}.event strong{line-height:1.35}.event small{font-variant-numeric:tabular-nums}details{margin:9px 0 0;border:1px solid var(--line);border-radius:8px;padding:8px 10px}summary{cursor:pointer;font-weight:700}pre{margin:9px 0 0;overflow:auto;max-height:300px;background:#f1f5fc;padding:10px;border-radius:6px;font-size:11px}.summary{padding:16px 18px;background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);display:grid;gap:9px}.summary h2{font-size:15px}.metric{display:grid;grid-template-columns:minmax(92px,auto) minmax(0,1fr) auto;gap:9px;align-items:center;font-size:12px}.metric b{font-variant-numeric:tabular-nums}.bar{height:7px;border-radius:6px;background:#edf1fa;overflow:hidden}.bar span{display:block;height:100%;background:#7e96ea;border-radius:6px}.metric.current .bar span{background:var(--blue)}
+@media(max-width:960px){.shell{padding:20px;gap:15px;grid-template-columns:minmax(0,1.25fr) minmax(295px,1fr)}.top-inner{padding-inline:20px}.hero{padding:23px}.signal{opacity:.6}.inspector{top:86px}}
+@media(max-width:730px){.top{position:static}.top-inner{display:grid;gap:9px;padding:10px 14px}.scope{width:100%}.scope label{min-width:0;flex:1}.scope input,#session{width:100%;min-width:0}.scope button{white-space:nowrap}.shell{display:grid;grid-template-columns:minmax(0,1fr);padding:14px;gap:14px}.workspace{gap:14px}.hero{min-height:188px;padding:19px}.hero h1{font-size:34px}.hero p{max-width:35ch}.hero .signal{opacity:.38}.inspector{position:static}.panel{max-height:none;min-height:180px}.messages{max-height:55vh}.chat-head{padding:12px}.entry{padding:10px}.messages{padding:12px}.metric{grid-template-columns:minmax(80px,auto) minmax(0,1fr) auto}}
+@media(prefers-reduced-motion:no-preference){.signal .trace{animation:draw 1.35s cubic-bezier(.22,1,.36,1) both;stroke-dasharray:445;stroke-dashoffset:0}@keyframes draw{from{stroke-dashoffset:445}to{stroke-dashoffset:0}}}
 </style>
 </head>
 <body>
-<header><strong>Search Investigation</strong><div class="scope">
-<label>Client ID<input id="client" value="acme" autocomplete="off"></label>
-<label>Session ID<input id="session" autocomplete="off"></label>
-<button id="open">Open session</button>
+<header class="top"><div class="top-inner">
+  <div class="brand"><span class="brand-mark"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 16h4l3-8 4 11 3-6h4"/></svg></span>TraceIT</div>
+  <div class="scope">
+    <label>Client<input id="client" value="acme" autocomplete="off"></label>
+    <label>Session ID<input id="session" autocomplete="off"></label>
+    <button id="open" type="button">Open session</button>
+  </div>
 </div></header>
-<div class="layout">
-<main>
-<div class="head"><h1>What moved Search CPA?</h1><p class="sub">Compare performance, inspect the evidence, and prepare a client explanation.</p></div>
-<div class="actions">
-<button id="sample">Investigate last week</button>
-<button id="tuesday">Was it Tuesday’s bidding change?</button>
-<button id="draft">Draft client report</button>
-<a id="download" class="hidden">Download saved draft</a>
-</div>
-<div id="messages" class="messages" aria-label="Chat messages"></div>
-<div id="status" class="status" role="status"></div>
-<form id="compose" class="compose"><textarea id="prompt" aria-label="Message" placeholder="Ask a question or redirect the investigation…"></textarea><button class="primary">Send</button></form>
+<div class="shell">
+<main class="workspace">
+  <section class="hero" aria-labelledby="title">
+    <h1 id="title">What moved Search CPA?</h1>
+    <p>Compare Search performance, test account edits, and draft a client explanation with sources.</p>
+    <button id="sample" class="primary">Investigate last week
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg>
+    </button>
+    <svg class="signal" viewBox="0 0 400 220" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+      <path class="guide" d="M0 45h400M0 90h400M0 135h400M0 180h400"/>
+      <path class="trace" d="M0 180h75l30-22h43l42-49h46l34 17 50-71h82"/>
+      <circle cx="190" cy="109" r="4"/><circle cx="270" cy="126" r="4"/><circle cx="320" cy="55" r="5"/>
+    </svg>
+  </section>
+  <section id="comparison" class="summary hidden" aria-label="Verified Search CPA comparison"></section>
+  <section class="conversation" aria-label="Investigation chat">
+    <header class="chat-head"><h2>Investigation</h2><div class="actions">
+      <button id="tuesday">Tuesday’s bidding change</button>
+      <button id="draft">Draft client report</button>
+      <a id="download" class="download hidden">Download draft</a>
+    </div></header>
+    <div id="starter" class="starter"><strong>Start with a question</strong><p>Run last week’s investigation or ask about a campaign, keyword, device, or landing page.</p></div>
+    <div id="messages" class="messages" role="log" aria-label="Chat messages"></div>
+    <div class="entry">
+      <div id="status" class="status" role="status"></div>
+      <form id="compose" class="compose"><textarea id="prompt" rows="1" aria-label="Message" placeholder="Ask a question or redirect the investigation…"></textarea><button class="primary">Send <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18 18 6m-8 0h8v8"/></svg></button></form>
+    </div>
+  </section>
 </main>
-<aside id="sidebar">
-<h2>Cause Review</h2>
-<div id="review"><p class="muted">Ask about Tuesday’s bidding change or test an edit from the timeline.</p></div>
-<div id="evidence" class="section hidden"></div>
-<section class="section"><h3>Edit timeline</h3><p class="muted" id="timeline-empty">Run an investigation to load account edits.</p><div id="timeline" class="timeline"></div></section>
+<aside id="sidebar" class="inspector" aria-labelledby="inspect-title">
+  <div class="inspector-head"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h4"/></svg><h2 id="inspect-title">Investigation evidence</h2></div>
+  <div class="tabs" role="tablist" aria-label="Evidence views">
+    <button role="tab" id="tab-review" aria-controls="pane-review" aria-selected="true">Cause Review</button>
+    <button role="tab" id="tab-timeline" aria-controls="pane-timeline" aria-selected="false" tabindex="-1">Edit timeline</button>
+    <button role="tab" id="tab-evidence" aria-controls="pane-evidence" aria-selected="false" tabindex="-1">Sources</button>
+  </div>
+  <section class="panel" id="pane-review" role="tabpanel" aria-labelledby="tab-review" tabindex="0"><div id="review"></div></section>
+  <section class="panel hidden" id="pane-timeline" role="tabpanel" aria-labelledby="tab-timeline" tabindex="0"><p class="empty" id="timeline-empty">Run an investigation to load account edits.</p><div id="timeline" class="timeline"></div></section>
+  <section class="panel hidden" id="pane-evidence" role="tabpanel" aria-labelledby="tab-evidence" tabindex="0"><div id="evidence"><p class="empty">Select a citation in chat or Cause Review to inspect its calculation and source records.</p></div></section>
 </aside>
 </div>
 <script>
@@ -46,6 +79,29 @@ const sessionInput = $('session'), clientInput = $('client');
 sessionInput.value = localStorage.getItem('investigation-session') || crypto.randomUUID().slice(0, 12);
 clientInput.value = localStorage.getItem('investigation-client') || 'acme';
 let revision = 0;
+const tabNames = ['review', 'timeline', 'evidence'];
+
+function selectTab(name, focus = false) {
+  for (const tab of tabNames) {
+    const button = $('tab-' + tab);
+    const selected = name === tab;
+    button.setAttribute('aria-selected', String(selected));
+    button.tabIndex = selected ? 0 : -1;
+    $('pane-' + tab).classList.toggle('hidden', !selected);
+    if (selected && focus) button.focus();
+  }
+}
+
+function revealInspector() {
+  if (matchMedia('(max-width: 730px)').matches) jump($('sidebar'));
+}
+
+function resetReview() {
+  const empty = make('div', undefined, 'empty');
+  empty.append(make('strong', 'Evaluate an account edit'),
+    make('p', 'Ask about Tuesday’s bidding change or choose an edit from the timeline.'));
+  $('review').replaceChildren(empty);
+}
 function binding() {
   return {client_id:clientInput.value.trim(),session_id:sessionInput.value.trim()};
 }
@@ -67,20 +123,27 @@ function textWithCitations(node, text, scope) {
 }
 function message(text, role, scope) {
   const article = make('article',undefined,'message '+role);
+  let takeaway = false;
   for (const block of text.split('\n\n')) {
     const p=make('p');
+    if (takeaway) p.classList.add('client-takeaway');
     textWithCitations(p,block,scope);
     article.append(p);
+    takeaway = block === '**What to tell the client**';
   }
+  $('starter').classList.add('hidden');
   $('messages').append(article);
+  return article;
 }
 function jump(element) {
-  element.scrollIntoView({block:'nearest',behavior:'smooth'});
+  const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+  element.scrollIntoView({block:'nearest',behavior});
 }
 async function showEvidence(id, scope) {
   const panel = $('evidence');
   panel.dataset.selected = id;
-  panel.classList.remove('hidden');
+  selectTab('evidence', true);
+  revealInspector();
   panel.replaceChildren(make('h3','Source evidence'),make('p','Loading '+id+'…'));
   try {
     const response=await fetch(path(scope,'/evidence/'+id));
@@ -103,8 +166,9 @@ async function showEvidence(id, scope) {
       details.append(make('summary',label),make('pre',JSON.stringify(value,null,2)));
       panel.append(details);
     }
-    jump(panel);
-  } catch (error) { panel.replaceChildren(make('p',error.message)); }
+  } catch (error) {
+    if (panel.dataset.selected===id) panel.replaceChildren(make('p',error.message,'empty'));
+  }
 }
 function showReview(review, scope) {
   if (!review) return;
@@ -130,11 +194,45 @@ function showReview(review, scope) {
   const finish=make('div',undefined,'section');
   finish.append(make('h3','What would change the verdict'),make('p',review.what_would_change));
   panel.append(finish);
-  jump(panel);
+}
+function showComparison(comparison, currency) {
+  const area = $('comparison');
+  const figures = comparison?.figures;
+  if (!Number.isFinite(figures?.baseline?.cpa) || !Number.isFinite(figures?.current?.cpa)) {
+    area.classList.add('hidden');
+    return;
+  }
+  const values = [figures.baseline.cpa, figures.current.cpa];
+  const max = Math.max(...values, 1);
+  const format = new Intl.NumberFormat(undefined, {minimumFractionDigits:2,maximumFractionDigits:2});
+  area.replaceChildren(make('h2','Search cost per conversion'));
+  for (const [index,value] of values.entries()) {
+    const row = make('div',undefined,index ? 'metric current' : 'metric');
+    const bar = make('div',undefined,'bar');
+    const fill = make('span');
+    bar.setAttribute('aria-hidden','true');
+    fill.style.width = Math.max(0, value/max*100) + '%';
+    bar.append(fill);
+    row.append(make('span',index ? 'Current period' : 'Baseline period'),bar,
+      make('b',[currency,format.format(value)].filter(Boolean).join(' ')));
+    area.append(row);
+  }
+  area.classList.remove('hidden');
 }
 function display(final,scope,addMessage=true) {
-  if (addMessage) message(final.text,'assistant',scope);
+  if (addMessage) {
+    const article = message(final.text,'assistant',scope);
+    $('messages').scrollTop = article.offsetTop - $('messages').offsetTop;
+  }
   showReview(final.review,scope);
+  if (final.review) {
+    selectTab('review');
+    if (addMessage) revealInspector();
+  } else if (final.timeline.length && addMessage) {
+    selectTab('timeline');
+  }
+  const currency = final.text.match(/\b([A-Z]{3}) [\d,.]+ → \1 [\d,.]+/)?.[1];
+  showComparison(final.comparison,currency);
   if (final.report_saved) {
     $('download').classList.remove('hidden');
     $('download').href=path(scope,'/report');
@@ -144,7 +242,7 @@ function display(final,scope,addMessage=true) {
     const card=make('article',undefined,'event');
     const button=make('button','Test this explanation');
     button.addEventListener('click',() => send('Test this explanation for '+event.resource_name,event.change_event_id,scope));
-    card.append(make('strong',event.resource_name+' · '+event.change_type),
+    card.append(make('strong',event.resource_name+' · '+event.change_type.replaceAll('_',' ').toLowerCase()),
       make('small',event.timestamp_utc),make('div',event.old_value+' → '+event.new_value),button);
     return card;
   }));
@@ -158,6 +256,7 @@ async function send(text,event_id,scope=binding()) {
   const latest=++revision;
   remember(scope);
   message(text,'user',scope);
+  $('messages').scrollTop = $('messages').scrollHeight;
   $('status').textContent='Starting investigation…';
   try {
     const response=await fetch('/chat',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -179,6 +278,7 @@ async function send(text,event_id,scope=binding()) {
           $('status').textContent='Investigation saved.';
         } else if (['refused','error'].includes(result.type)) {
           message(result.text,'error',scope);
+          $('messages').scrollTop = $('messages').scrollHeight;
           $('status').textContent='';
         } else $('status').textContent=result.text;
       }
@@ -189,10 +289,14 @@ async function restore() {
   const latest=++revision, scope=binding();
   remember(scope);
   $('messages').replaceChildren();
-  $('review').replaceChildren(make('p','Ask about Tuesday’s bidding change or test an edit from the timeline.','muted'));
+  $('starter').classList.remove('hidden');
+  $('comparison').classList.add('hidden');
+  resetReview();
+  selectTab('review');
   $('timeline').replaceChildren();
   $('timeline-empty').classList.remove('hidden');
-  $('evidence').classList.add('hidden');
+  delete $('evidence').dataset.selected;
+  $('evidence').replaceChildren(make('p','Select a citation in chat or Cause Review to inspect its calculation and source records.','empty'));
   $('download').classList.add('hidden');
   $('status').textContent='';
   try {
@@ -208,6 +312,7 @@ async function restore() {
         display(final,scope,false);
       } else message(row.content,'user',scope);
     }
+    $('messages').scrollTop = $('messages').scrollHeight;
   } catch (error) { if (latest===revision) $('status').textContent=error.message; }
 }
 $('compose').addEventListener('submit',event => {
@@ -220,7 +325,19 @@ $('sample').onclick=()=>send('Why did Search cost per conversion rise last week,
 $('tuesday').onclick=()=>send('Was it Tuesday’s bidding change?');
 $('draft').onclick=()=>send('Draft the explanation for this week’s client report.');
 $('open').onclick=restore;
+for (const [index,name] of tabNames.entries()) {
+  const tab = $('tab-' + name);
+  tab.addEventListener('click', () => selectTab(name));
+  tab.addEventListener('keydown', event => {
+    const count = tabNames.length;
+    const destinations = {ArrowLeft:(index+count-1)%count,ArrowRight:(index+1)%count,Home:0,End:count-1};
+    if (!(event.key in destinations)) return;
+    event.preventDefault();
+    selectTab(tabNames[destinations[event.key]],true);
+  });
+}
 restore();
 </script>
 </body>
 </html>
+
