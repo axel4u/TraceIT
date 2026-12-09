@@ -12,6 +12,7 @@ import time
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from investigation import DEFAULT_MODEL, MODEL_CHOICES, Investigation, Planner, brief_answer, public_context, render
@@ -170,10 +171,16 @@ def create_app(root=None, database=None, planner_factory=Planner):
     voice_dir = os.getenv("TRACEIT_VOICE_MODEL_DIR")
     voice_available = bool(voice_dir and Path(voice_dir).is_dir())
     voice_slot = asyncio.Semaphore(1)
+    frontend = Path(__file__).parent / "static" / "frontend"
+    app.mount("/frontend/assets", StaticFiles(directory=frontend / "assets", check_dir=False),
+              name="frontend-assets")
 
     @app.get("/")
     def index():
-        return FileResponse(Path(__file__).parent/"static"/"index.html")
+        entry = frontend / "index.html"
+        if not entry.is_file():
+            raise HTTPException(503, "Build the frontend with npm --prefix frontend ci and npm --prefix frontend run build.")
+        return FileResponse(entry)
 
     @app.get("/trace-object.png")
     def trace_object():

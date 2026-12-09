@@ -10,3 +10,5 @@ __pycache__/
 /tests/reference.json
 /outputs/
 /deliverables/
+
+node_modules/

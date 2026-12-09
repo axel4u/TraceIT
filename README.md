@@ -27,6 +27,17 @@ $env:TRACEIT_VOICE_MODEL_DIR = 'C:\models\vosk-model-small-en-us-0.15'
 
 Local dictation uses the browser microphone on localhost or HTTPS, transcribes up to 20 seconds at a time on the TraceIT server, and keeps recordings in memory. Without the optional model, TraceIT uses browser speech recognition where available. On Windows, you can also focus the message box and use **Win + H**.
 
+## Frontend development
+
+The React, TypeScript, and shadcn/ui source lives in `frontend/`. FastAPI serves the checked-in Vite build from `static/frontend/`, so running the interview build only requires Python. To rebuild after editing the frontend, run these commands from the project root with Node.js installed.
+
+```powershell
+npm --prefix frontend ci
+npm --prefix frontend run build
+```
+
+For live frontend editing, start FastAPI on port 8080 and run `npm --prefix frontend run dev`. Open the URL printed by Vite. To add another shadcn component, run `npx shadcn@latest add <component>` from `frontend/`.
+
 ## Chat API
 
 ```powershell
