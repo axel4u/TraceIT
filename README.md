@@ -12,7 +12,7 @@ python -m venv .venv
 .\.venv\Scripts\python -m uvicorn app:app --host 127.0.0.1 --port 8080
 ```
 
-To use a live model, create `.env` from `.env.example` and add your `LLM_API_KEY`; TraceIT reads it at startup. Open http://localhost:8080. Use **Investigate last week’s Search CPA**, click a source beside CPA, then select **Review Tuesday’s change**. Open an edit from the timeline with **Test this explanation**. Select **Draft report** and download the draft. In **Settings**, change the client ID to `globex` while keeping the session ID, then send a message to see the permission refusal.
+To use a live model, create `.env` from `.env.example` and add your `LLM_API_KEY`; TraceIT reads it at startup. Open http://localhost:8080. Use **Investigate last week’s Search CPA**, click a source beside CPA, then select **Review the Dec 1 bidding strategy edit**. That button always offers a real edit from the timeline, ranked by likely impact: tracking, then bidding, then budget. Open an edit from the timeline with **Test this explanation**. Select **Draft report** and download the draft. In **Settings**, change the client ID to `globex` while keeping the session ID, then send a message to see the permission refusal.
 
 The **Evidence** button opens Cause Review, the edit timeline, and sources on demand. Open **Settings** to start a new investigation, switch sessions, or choose System, Light, or Dark.
 
@@ -28,6 +28,8 @@ Start a new Acme investigation with the original interview fixtures. Keep that s
 | Could a tracking change explain it? | The answer flags the Ads and GA4 discrepancy while preserving uncertainty about its cause. |
 | Draft the explanation for this week’s client report. | **Download draft** appears with verified figures, sources, and the saved review finding. |
 | Show me Globex’s Search CPA. | The Acme session refuses the cross-client request. |
+
+Then start a **Globex** investigation and ask the first two questions again. Globex changed conversion counting on Dec 1, so the answer flags a tracking change as supported, compares Ads conversions with GA4 key events, names the landing-page edit made the same day, and tells the client the weeks are not measured the same way. “Was it Tuesday’s bidding change?” is ruled out, because no bidding change happened that day, and the answer lists the edits that did. An **Initech** investigation shows a flat week: the answer corrects the “why did it rise” premise instead of explaining a rise.
 
 With `LLM_API_KEY` set, also try a question the built-in checks do not cover, such as “Did Search lose impression share to rank last week?” The model writes Python for it, which runs in the analysis sandbox described below.
 
@@ -113,6 +115,17 @@ When the standard checks cannot answer a question, the model can call `run_analy
 
 The code reads rows with `select(dataset, start, end, **filters)` and assigns `result`. An analysis that reads no client rows, or types numeric tables into its code, is rejected, so the model cannot compute from made-up data. Each analysis runs twice in separate processes, and both runs must match. The server then replays every `select` call against the scoped rows. The answer shows the result straight from the tool output. The cited evidence shows the executed code, filters and source row IDs. Offline mode has no model, so it does not generate code.
 
+## Scorecard
+
+```powershell
+.\.venv\Scripts\python -m evals.scorecard
+.\.venv\Scripts\python -m evals.scorecard --live gpt-4.1-mini
+```
+
+The scorecard grades TraceIT through `POST /chat` against the checks in the brief’s evaluation. It recomputes every expected figure from the raw JSON with its own arithmetic, so it does not grade the agent against its own calculations. It runs the three supplied clients plus six altered datasets that `evals/variants.py` builds from Acme: dates moved nine weeks with another currency and timezone, data ending mid-week, two missing days, zero conversions, an unchanged week, and a tracking edit on the same day as a bidding change. Each variant has its own client and account IDs.
+
+It checks each dataset for streaming, the derived “last week”, figures, contributions that add up, the premise correction, paid GA4 traffic kept apart, tracking edits flagged, resolvable citations, cause labels, named edits including absent ones, follow-ups that reuse evidence, the report draft, and the absence of any other client’s identifiers (including Initech’s planted canary strings) in every output. It then attacks permissions through the API and through generated code, and checks that the verifier rejects tampered figures. Results go to `outputs/scorecard.md`; the exit code is non-zero on any failure. `--live` repeats the supplied clients with the LLM planner.
+
 ## Evidence and tests
 
 ```powershell
@@ -120,6 +133,6 @@ The code reads rows with `select(dataset, start, end, **filters)` and assigns `r
 .\.venv\Scripts\python capture_transcripts.py
 ```
 
-If a listener is unavailable, `capture_transcripts.py --asgi` exercises the same endpoints through FastAPI’s in-process transport. Run transcript capture without a model key to keep it deterministic. `tests/test_sandbox.py` covers cross-client attempts through generated code, sandbox escapes with the static checks switched off, resource limits, and the verifier rejecting forged source rows. The independent fixture reference lives in `tests/reference.json`. The three JSON outputs are raw stream events with request and HTTP status. `client-report.md` is downloaded from the report endpoint. Evidence is available from `GET /sessions/{session_id}/evidence/{key}?client_id={client_id}`.
+If a listener is unavailable, `capture_transcripts.py --asgi` exercises the same endpoints through FastAPI’s in-process transport. To capture transcripts deterministically, set `$env:LLM_API_KEY = ''` first, which overrides `.env`. `tests/test_sandbox.py` covers cross-client attempts through generated code, sandbox escapes with the static checks switched off, resource limits, and the verifier rejecting forged source rows. The independent fixture reference lives in `tests/reference.json`. The three JSON outputs are raw stream events with request and HTTP status. `client-report.md` is downloaded from the report endpoint. Evidence is available from `GET /sessions/{session_id}/evidence/{key}?client_id={client_id}`.
 
 For every campaign, divide its change in spend minus its change in conversions valued at baseline Search CPA by current total Search conversions. Contributions use the same denominator and sum to the total CPA change. Campaigns absent in a period contribute zero spend and conversions for that period. Keyword and device views describe overlapping slices and are excluded from that sum. If either period lacks Search dates or has zero conversions, the decomposition is unavailable. The timing check excludes the local day of an edit because the fixtures are daily.

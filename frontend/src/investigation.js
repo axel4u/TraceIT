@@ -264,7 +264,7 @@ export function connectInvestigation() {
   function resetReview() {
     const empty = make('div', undefined, 'empty');
     empty.append(make('strong', 'Evaluate an account edit'),
-      make('p', 'Ask about Tuesday’s bidding change or choose an edit from the timeline.'));
+      make('p', 'Ask about a specific edit, or choose one from the edit timeline.'));
     $('review').replaceChildren(empty);
   }
   function binding() {
@@ -587,6 +587,7 @@ export function connectInvestigation() {
       $('download').classList.remove('hidden');
       $('download').href=path(scope,'/report');
     }
+    suggestEdit(final.timeline,scope);
     $('timeline-empty').classList.toggle('hidden',Boolean(final.timeline.length));
     $('timeline').replaceChildren(...final.timeline.map(event => {
       const card=make('article',undefined,'event');
@@ -596,6 +597,19 @@ export function connectInvestigation() {
         make('small',event.timestamp_utc),make('div',event.old_value+' → '+event.new_value),button);
       return card;
     }));
+  }
+  // Offer a review of a real edit, most likely to matter first: tracking, then bidding, then budget, then newest.
+  const rank = event => event.resource_type==='CONVERSION_ACTION' || /COUNTING|ATTRIBUTION|CONVERSION|TRACKING|TAG/.test(event.change_type) ? 0
+    : /BID/.test(event.change_type) ? 1 : /BUDGET/.test(event.change_type) ? 2 : 3;
+  function suggestEdit(events,scope) {
+    const button=$('tuesday');
+    const edit=[...events].sort((a,b) => rank(a)-rank(b) || b.timestamp_utc.localeCompare(a.timestamp_utc))[0];
+    button.classList.toggle('hidden',!edit);
+    if (!edit) return;
+    const day=new Date(edit.timestamp_utc).toLocaleDateString(undefined,{month:'short',day:'numeric',timeZone:'UTC'});
+    const kind=edit.change_type.replaceAll('_',' ').toLowerCase();
+    button.textContent='Review the '+day+' '+kind+' edit';
+    button.onclick=() => send('Was it the '+kind+' change on '+day+' ('+edit.resource_name+')?',edit.change_event_id,scope);
   }
   function remember(scope) {
     localStorage.setItem('investigation-client',scope.client_id);
@@ -694,7 +708,6 @@ export function connectInvestigation() {
     }
   });
   $('sample').onclick=()=>send('Why did Search cost per conversion rise last week, and what should I tell the client?');
-  $('tuesday').onclick=()=>send('Was it Tuesday’s bidding change?');
   $('draft').onclick=()=>send('Draft the explanation for this week’s client report.');
   $('open').onclick=() => {
     $('settings').open=false;

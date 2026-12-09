@@ -1,0 +1,153 @@
+"""Build altered copies of a client's fixtures that stress cases the original data does not cover.
+
+Each variant is a new client folder with its own IDs, so the leak check can tell clients apart.
+"""
+from datetime import date, datetime, timedelta
+import json
+from pathlib import Path
+import shutil
+
+FILES = ("ads_campaign_daily", "ads_keyword_daily", "ads_change_history",
+         "ga4_source_medium", "ga4_landing_page")
+
+
+def load(folder):
+    return {name: json.loads((folder / f"{name}.json").read_text(encoding="utf-8-sig"))
+            for name in ("meta", *FILES)}
+
+
+def save(folder, data):
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, document in data.items():
+        (folder / f"{name}.json").write_text(json.dumps(document, indent=1), encoding="utf-8")
+
+
+def rename(value, old, new):
+    """Replace every mention of the source client so a variant carries only its own identifiers."""
+    if isinstance(value, str):
+        return value.replace(old, new).replace(old.title(), new.title())
+    if isinstance(value, list):
+        return [rename(item, old, new) for item in value]
+    if isinstance(value, dict):
+        return {key: rename(item, old, new) for key, item in value.items()}
+    return value
+
+
+def identity(data, source, client_id, customer_id, ga4_property, **meta):
+    data = rename(data, source, client_id)
+    for name, document in data.items():
+        document["client_id"] = client_id
+        if "google_ads_customer_id" in document:
+            document["google_ads_customer_id"] = customer_id
+        if "ga4_property" in document:
+            document["ga4_property"] = ga4_property
+        for key, value in meta.items():
+            if key in document or name == "meta":
+                document[key] = value
+    for document in data.values():
+        document["client_name"] = f"Evaluation {client_id}"
+    return data
+
+
+def shift_days(data, days):
+    step = timedelta(days=days)
+    for name in FILES:
+        for row in data[name]["rows"]:
+            if "date" in row:
+                row["date"] = (date.fromisoformat(row["date"]) + step).isoformat()
+            if "local_date" in row:
+                row["local_date"] = (date.fromisoformat(row["local_date"]) + step).isoformat()
+            if "timestamp_utc" in row:
+                stamp = datetime.fromisoformat(row["timestamp_utc"].replace("Z", "+00:00")) + step
+                row["timestamp_utc"] = stamp.strftime("%Y-%m-%dT%H:%M:%SZ")
+    for key in ("data_start", "data_end"):
+        data["meta"][key] = (date.fromisoformat(data["meta"][key]) + step).isoformat()
+
+
+def week_of(data_end):
+    end = date.fromisoformat(data_end)
+    while end.weekday() != 6:
+        end -= timedelta(days=1)
+    return (end - timedelta(days=13)).isoformat(), (end - timedelta(days=7)).isoformat(), \
+           (end - timedelta(days=6)).isoformat(), end.isoformat()
+
+
+def build(source_root, output_root, base="acme"):
+    """Copy the real clients and write the variants. Returns {client_id: description}."""
+    source_root, output_root = Path(source_root), Path(output_root)
+    if output_root.exists():
+        shutil.rmtree(output_root)
+    output_root.mkdir(parents=True)
+    described = {}
+    for folder in sorted(p for p in source_root.iterdir() if (p / "meta.json").is_file()):
+        shutil.copytree(folder, output_root / folder.name)
+        described[folder.name] = "original fixture"
+
+    def variant(client_id, description, change, **meta):
+        data = identity(load(source_root / base), base, client_id,
+                        meta.pop("customer_id"), meta.pop("ga4_property"), **meta)
+        change(data)
+        save(output_root / client_id, data)
+        described[client_id] = description
+
+    # Nine weeks later, another currency and timezone, renamed campaigns.
+    def shifted(data):
+        shift_days(data, 63)
+        names = {"Search - Generic": "Search - Nonbrand", "Search - Brand": "Search - Branded",
+                 "Search - Competitor": "Search - Rivals"}
+        for name in FILES:
+            for row in data[name]["rows"]:
+                for key in ("campaign_name", "resource_name"):
+                    if row.get(key) in names:
+                        row[key] = names[row[key]]
+    variant("eval-shifted", "dates +63 days, EUR, Europe/Berlin, renamed campaigns", shifted,
+            customer_id="000-111-2222", ga4_property="properties/900001",
+            currency="EUR", timezone="Europe/Berlin")
+
+    # Data ends mid-week: "last week" must step back to the previous full Monday-Sunday week.
+    def partial(data):
+        data["meta"]["data_end"] = "2026-12-03"
+        for name in FILES:
+            data[name]["rows"] = [r for r in data[name]["rows"]
+                                  if (r.get("date") or r.get("local_date") or r["timestamp_utc"][:10]) <= "2026-12-03"]
+    variant("eval-partial-week", "data ends on a Thursday", partial,
+            customer_id="000-111-2223", ga4_property="properties/900002")
+
+    # Two days of Search data missing: the comparison must be withheld.
+    def missing(data):
+        data["ads_campaign_daily"]["rows"] = [r for r in data["ads_campaign_daily"]["rows"]
+                                              if r["date"] not in ("2026-12-05", "2026-12-06")]
+    variant("eval-missing-days", "Search rows missing for Dec 5-6", missing,
+            customer_id="000-111-2224", ga4_property="properties/900003")
+
+    # No Search conversions in the current week: CPA is undefined and must not be invented.
+    def zero(data):
+        for row in data["ads_campaign_daily"]["rows"]:
+            if row["campaign_type"] == "SEARCH" and "2026-11-30" <= row["date"] <= "2026-12-06":
+                row["conversions"] = 0
+    variant("eval-zero-conversions", "zero Search conversions in the current week", zero,
+            customer_id="000-111-2225", ga4_property="properties/900004")
+
+    # The current week repeats the baseline week exactly: nothing to explain.
+    def flat(data):
+        rows = data["ads_campaign_daily"]["rows"]
+        baseline = [r for r in rows if "2026-11-23" <= r["date"] <= "2026-11-29"]
+        kept = [r for r in rows if not "2026-11-30" <= r["date"] <= "2026-12-06"]
+        copies = []
+        for row in baseline:
+            copy = dict(row, date=(date.fromisoformat(row["date"]) + timedelta(days=7)).isoformat())
+            copy["row_id"] = row["row_id"] + "-repeat"
+            copies.append(copy)
+        data["ads_campaign_daily"]["rows"] = kept + copies
+    variant("eval-flat", "current week identical to the baseline week", flat,
+            customer_id="000-111-2226", ga4_property="properties/900005")
+
+    # A conversion-counting change on the same day as the bidding change.
+    def tracking(data):
+        data["ads_change_history"]["rows"].append(dict(
+            change_event_id="eval-tracking-0001", timestamp_utc="2026-12-01T13:00:00Z",
+            user_email="ops@agency.example", resource_type="CONVERSION_ACTION", resource_name="Purchase",
+            change_type="COUNTING_TYPE", old_value="MANY_PER_CLICK", new_value="ONE_PER_CLICK"))
+    variant("eval-tracking-overlap", "conversion counting changed the same day as the bid strategy", tracking,
+            customer_id="000-111-2227", ga4_property="properties/900006")
+    return described

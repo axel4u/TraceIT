@@ -54,6 +54,94 @@ ANALYSIS_GUIDE = (
     "<=50 such dicts. The server shows the result, filters, source rows and code to the user, so "
     "never restate figures yourself."
 )
+# A weekly CPA move smaller than this is reported as stable rather than explained as a rise or fall.
+MATERIAL_PERCENT = 5.0
+# Edits that change how conversions are measured rather than how campaigns perform.
+MEASUREMENT_TERMS = ("COUNTING", "ATTRIBUTION", "CONVERSION", "TRACKING", "TAG")
+EDIT_LABELS = {
+    "COUNTING_TYPE": "conversion counting", "ATTRIBUTION_MODEL": "attribution model",
+    "BIDDING_STRATEGY": "bidding strategy", "BIDDING_STRATEGY_TARGET": "bidding target",
+    "CPC_BID": "CPC bid", "DAILY_BUDGET": "daily budget", "FINAL_URL": "final URL",
+    "AD_COPY": "ad copy", "KEYWORD_ADDED": "keyword added", "KEYWORD_PAUSED": "keyword paused",
+}
+
+
+def is_measurement_edit(event):
+    return (event.get("resource_type") == "CONVERSION_ACTION"
+            or any(term in (event.get("change_type") or "") for term in MEASUREMENT_TERMS))
+
+
+def describe_edit(event, timezone):
+    label = EDIT_LABELS.get(event["change_type"], event["change_type"].lower().replace("_", " "))
+    old, new = (event.get("old_value") or "").strip(), (event.get("new_value") or "").strip()
+    values = f" ({old} → {new})" if old or new else ""
+    return f"{label} on {event['resource_name']}{values}, {event_day(event, timezone)}"
+
+
+def counting_direction(event):
+    """+1 if the edit should count more conversions, -1 fewer, 0 when the direction is unknown."""
+    old, new = (event.get("old_value") or "").upper(), (event.get("new_value") or "").upper()
+    if "MANY_PER_CLICK" in old and "ONE_PER_CLICK" in new:
+        return -1
+    if "ONE_PER_CLICK" in old and "MANY_PER_CLICK" in new:
+        return 1
+    return 0
+
+
+def percent_label():
+    return f"{MATERIAL_PERCENT:g}%"
+
+
+def percent_change(before, after):
+    return None if not before else (after - before) / before * 100
+
+
+def measurement_findings(run, timeline, ga):
+    """Tracking edits inside the compared weeks, tested against the GA4 paid-traffic trend."""
+    events = run.evidence[timeline]["rows"]
+    figures = run.comparison["figures"]
+    tz = run.scope.timezone
+    ads_change = ga_change = None
+    if figures["delta"] is not None and not any(missing_query_dates(run.evidence[key]) for key in ga):
+        ads_change = percent_change(figures["baseline"]["conversions"], figures["current"]["conversions"])
+        paid = [run.evidence[key]["figures"]["total"]["key_event_conversions"] for key in ga]
+        ga_change = percent_change(*paid)
+    findings = []
+    for event in events:
+        if not is_measurement_edit(event):
+            continue
+        direction = counting_direction(event)
+        gap = None if ads_change is None or ga_change is None else ads_change - ga_change
+        supported = bool(direction and gap is not None and gap * direction > 0
+                         and abs(gap) >= MATERIAL_PERCENT)
+        overlaps = [other for other in events if other is not event and not is_measurement_edit(other)
+                    and (event_day(other, tz) >= run.periods[1][0]) == (event_day(event, tz) >= run.periods[1][0])]
+        findings.append(dict(event=event, verdict="supported" if supported else "cannot be determined",
+                             ads_change=ads_change, ga_change=ga_change, direction=direction, overlaps=overlaps))
+    return findings
+
+
+def premise_note(message, figures):
+    """Correct a question that assumes a direction the data does not show."""
+    text = message.lower()
+    asks_rise = re.search(r"\b(rise|rose|risen|increase[sd]?|(go|goes|went|gone|going) up|higher|jump(ed)?|spike[sd]?|worse)\b", text)
+    asks_fall = re.search(r"\b(fall|fell|drop(ped)?|decrease[sd]?|(go|goes|went|gone|going) down|lower|improve[sd]?|better)\b", text)
+    pct = figures.get("percent")
+    if figures.get("delta") is None or pct is None or not (asks_rise or asks_fall):
+        return None
+    material = abs(pct) >= MATERIAL_PERCENT
+    if asks_rise and (pct <= 0 or not material):
+        actual = "fell" if pct < 0 else "rose"
+    elif asks_fall and (pct >= 0 or not material):
+        actual = "rose" if pct > 0 else "fell"
+    else:
+        return None
+    size = "only " if not material and (actual == "rose") == bool(asks_rise) else ""
+    return (f"Search CPA {size}{actual} {number(abs(pct))}% in this comparison"
+            + ("" if material else f", below the {percent_label()} threshold TraceIT treats as a material weekly move")
+            + ".")
+
+
 PUBLIC_QUERIES = {
     "outage": "Google Ads Google Analytics official status dashboard outage history",
     "bidding": "Google Ads Help Maximize Clicks Target CPA bidding strategies",
@@ -110,7 +198,9 @@ class Investigation:
         return last_full_weeks(end_day)
 
     def query(self, dataset, period, **filters):
-        identity = json.dumps([dataset, period, filters], sort_keys=True)
+        scope = self.scope
+        identity = json.dumps([scope.client_id, scope.google_ads_customer_id, scope.ga4_property,
+                               dataset, period, filters], sort_keys=True)
         key = hashlib.sha256(identity.encode()).hexdigest()[:12]
         if key not in self.activity:
             self.activity[key] = "Reused session evidence" if key in self.evidence else "Fresh query"
@@ -191,7 +281,7 @@ class Investigation:
 
     def analyze(self, code, question=""):
         """Run model-written code in the sandbox and keep it as cited evidence."""
-        identity = json.dumps(["analysis", code, self.periods], sort_keys=True)
+        identity = json.dumps([self.scope.client_id, "analysis", code, self.periods], sort_keys=True)
         key = hashlib.sha256(identity.encode()).hexdigest()[:12]
         if key in self.evidence:
             self.activity.setdefault(key, "Reused session evidence")
@@ -412,10 +502,17 @@ def brief_answer(run, review, message, full_answer):
         if abs(lead["contribution"]) >= .005 else
         f"No campaign contribution reached one cent per conversion. {sources}"
     )
-    takeaway = (
-        f"Search CPA {direction}. We’re checking whether account edits or other factors explain the movement. {sources}"
-        if direction != "held steady" else f"Search CPA was essentially unchanged at the displayed precision. {sources}"
-    )
+    takeaway = client_message(run, None) + " " + sources
+    notes = getattr(run, "notes", {}) or {}
+    if notes.get("premise"):
+        detail = f"**Premise check:** {notes['premise']} {sources}"
+    if notes.get("measurement"):
+        finding = notes["measurement"][0]
+        detail = (f"**Tracking change — {finding['verdict']}:** "
+                  f"{describe_edit(finding['event'], run.scope.timezone)}. The weeks are not counted the same way. "
+                  + cite(notes["timeline"], *run.comparison["source_ids"]))
+    if notes.get("edit") and not review:
+        detail = notes["edit"]
     if review:
         event_source = cite(review["evidence"][0])
         verdict = review["verdict"]
@@ -436,14 +533,47 @@ def brief_answer(run, review, message, full_answer):
     return dict(headline=headline, detail=detail, takeaway=takeaway, periods=periods, focus=focus)
 
 
-def render(run, timeline, ga, review, drilldowns, public=None, message="", analyses=()):
+def edit_request_line(note, timeline, timezone):
+    """Answer a question about a specific edit that the edit history does not contain."""
+    asked = note["asked"] or "edit"
+    when = (f" on {note['weekday']}, {note['day']}" if note.get("day") else
+            f" on {note['weekday']}" if note.get("weekday") else " in the current week")
+    if note["matches"] > 1:
+        return (f"**Several edits match “{asked}”{when}.** Choose one from the edit timeline to review it. "
+                f"{cite(timeline)}")
+    others = note["day_events"]
+    listed = "; ".join(describe_edit(event, timezone) for event in others)
+    return (f"**No {asked} recorded{when} — ruled out as a cause.** "
+            + (f"The edits recorded that day were: {listed}. " if listed else
+               "No other edits were recorded that day. " if note.get("weekday") else "")
+            + cite(timeline))
+
+
+def render(run, timeline, ga, review, drilldowns, public=None, message="", analyses=(), edit_note=None):
     verify(run.evidence,run.comparison)
     current = run.comparison["figures"]
+    run.notes = dict(premise=premise_note(message, current), edit=None, timeline=timeline,
+                     measurement=measurement_findings(run, timeline, ga))
+    if review:
+        # One verdict per edit: a tracking edit's review carries the Ads-versus-GA4 test.
+        finding = next((item for item in run.notes["measurement"]
+                        if item["event"]["change_event_id"] == review["event"]["change_event_id"]), None)
+        if finding:
+            review["verdict"] = finding["verdict"]
+            review["reason"] = ("This edit changes how conversions are counted. "
+                                + ("Ads conversions moved against GA4 paid key events in the direction it pushes counts, "
+                                   "so it likely contributed; the size cannot be separated from daily totals."
+                                   if finding["verdict"] == "supported" else
+                                   "The Ads and GA4 totals cannot isolate its effect."))
+            review["what_would_change"] = ("Conversions recounted under one setting for both weeks, or "
+                                           "per-conversion-action data before and after the edit.")
     prior,new = current["baseline"],current["current"]
     ads = run.comparison["source_ids"]
     currency = run.scope.currency
     baseline,latest = [" to ".join(period) for period in run.periods]
     lines = [f"**Search CPA | {latest} versus {baseline}**"]
+    if run.notes["premise"]:
+        lines.append(f"**Premise check:** {run.notes['premise']} {cite(*ads)}")
     if any(current["coverage"]):
         missing_dates = ", ".join(day for window in current["coverage"] for day in window)
         lines.append(f"**Comparison unavailable:** Search records are missing for {missing_dates}. {cite(*ads)}")
@@ -455,8 +585,11 @@ def render(run, timeline, ga, review, drilldowns, public=None, message="", analy
         lines.append("**Cannot be determined:** a period has missing data or zero conversions. "
                      f"Missing Search dates: {current['coverage']}. {cite(*ads)}")
     elif current["delta"] is not None:
+        stable = current["percent"] is not None and abs(current["percent"]) < MATERIAL_PERCENT
         lines.extend([f"**Measured change:** {currency} {number(current['delta'],True)} "
-                      f"({number(current['percent'],True)}%). {cite(*ads)}",
+                      f"({number(current['percent'],True)}%)."
+                      + (f" This is below the {percent_label()} threshold for a material weekly move." if stable else "")
+                      + f" {cite(*ads)}",
                       "**Supported — measured campaign contributions**"])
         for item in current["contributions"]:
             a,b=item["baseline"],item["current"]
@@ -478,6 +611,22 @@ def render(run, timeline, ga, review, drilldowns, public=None, message="", analy
         if not any(current["coverage"]) and [item["key_event_conversions"] for item in paid] != [prior["conversions"],new["conversions"]]:
             lines.append("GA4 key events and Ads Search conversions differ. GA4 here has no Ads "
                          f"campaign-type filter and uses its own attribution and event definitions. {cite(*ads,*ga)}")
+    tz = run.scope.timezone
+    for finding in run.notes["measurement"]:
+        edit = finding["event"]
+        parts = [f"**Tracking change inside the comparison — {finding['verdict']}.** "
+                 f"{describe_edit(edit, tz)[0].upper()}{describe_edit(edit, tz)[1:]}. Conversions on either side of this edit "
+                 "are not counted the same way, so part of the CPA change may be measurement rather than performance."]
+        if finding["ads_change"] is not None and finding["ga_change"] is not None:
+            parts.append(f"Ads Search conversions changed {number(finding['ads_change'],True)}%, while GA4 paid "
+                         f"Google key events, which this Ads setting does not affect, changed {number(finding['ga_change'],True)}%.")
+        parts.append("The gap runs in the direction this edit pushes conversion counts, so it likely contributed; "
+                     "its exact size cannot be separated from daily totals." if finding["verdict"] == "supported" else
+                     "These totals cannot isolate this edit's effect.")
+        if finding["overlaps"]:
+            parts.append("Overlapping edits in the same week, whose effects cannot be separated from it: "
+                         + "; ".join(describe_edit(other, tz) for other in finding["overlaps"]) + ".")
+        lines.append(" ".join(parts) + " " + cite(timeline, *ads, *ga))
     for name,ids in drilldowns.items():
         label, metric = {"keyword":("Keyword/device","cost"),"landing":("Landing page","sessions"),
                          "device":("Device","cost")}[name]
@@ -509,6 +658,9 @@ def render(run, timeline, ga, review, drilldowns, public=None, message="", analy
     lines.append(f"**Account edits — cannot be determined from edit history alone.** "
                  f"Open an edit in Cause Review to inspect timing and scope. {cite(timeline)}"
                  if events else f"No account edits recorded in the current window. {cite(timeline)}")
+    if edit_note:
+        run.notes["edit"] = edit_request_line(edit_note, timeline, tz)
+        lines.append(run.notes["edit"])
     if review:
         edit=review["event"]
         lines.append(f"**Cause Review — {review['verdict']}** · {edit['resource_name']}, "
@@ -528,8 +680,8 @@ def render(run, timeline, ga, review, drilldowns, public=None, message="", analy
          "Neither fixture contains platform incident logs. A public incident would still need a confirmed overlap with the affected scope.",(*ads,*ga)),
         (("seasonality","competitor promotion"),"Market effects",
          "These records show performance changes. A matched historical comparison or an external market signal would be needed to attribute the movement.",tuple(ads)),
-        (("tracking","attribution"),"Tracking or attribution change",
-         "Differences between Ads conversions and GA4 key events are insufficient to identify a tracking change. Verify conversion action settings and event instrumentation.",(*ads,*ga,timeline)),
+        (() if run.notes["measurement"] else ("tracking","attribution"),"Tracking or attribution change",
+         "No conversion-tracking edit is recorded in this window, and the Ads and GA4 difference alone cannot identify one. Verify conversion action settings and event instrumentation.",(*ads,*ga,timeline)),
         (("landing page","website issue"),"Landing page issue",
          "GA4 shows the paid Google landing-page mix. A page failure or campaign-specific impact requires more granular diagnostics.",tuple(drilldowns.get("landing",ga))),
     ]
@@ -543,10 +695,27 @@ def render(run, timeline, ga, review, drilldowns, public=None, message="", analy
     if current["delta"] is None:
         lines.append(f"We need complete Search cost and conversion data before quantifying the change. {cite(*ads)}")
     else:
-        leading = current["contributions"][0]
-        lines.append(f"Search CPA moved from {currency} {number(prior['cpa'])} to "
-                     f"{currency} {number(new['cpa'])}. {leading['name']} had the largest measured "
-                     f"impact ({currency} {number(leading['contribution'],True)} per conversion). "
-                     f"We're checking whether edits, conversion lag, or other factors explain the movement. "
-                     f"{cite(*ads,timeline)}")
+        lines.append(client_message(run, timeline) + " " + cite(*ads, timeline))
     return "\n\n".join(lines)
+
+
+def client_message(run, timeline):
+    """The plain-language message for the client, built only from verified figures and findings."""
+    figures = run.comparison["figures"]
+    currency = run.scope.currency
+    moved = (f"Search CPA moved from {currency} {number(figures['baseline']['cpa'])} to "
+             f"{currency} {number(figures['current']['cpa'])} ({number(figures['percent'],True)}%).")
+    tracking = run.notes["measurement"]
+    if tracking:
+        edit = tracking[0]["event"]
+        label = EDIT_LABELS.get(edit["change_type"], "conversion tracking")
+        return (f"{moved} {label[0].upper()+label[1:]} changed on {event_day(edit, run.scope.timezone)}, so the two weeks "
+                "are not measured the same way. We are confirming how much of the change is measurement before "
+                "attributing it to campaign performance.")
+    if figures["percent"] is not None and abs(figures["percent"]) < MATERIAL_PERCENT:
+        return (f"{moved} That is below the {percent_label()} threshold we treat as a material weekly "
+                "move, so performance was broadly stable and there is no material change to explain.")
+    leading = figures["contributions"][0]
+    return (f"{moved} {leading['name']} had the largest measured impact ({currency} "
+            f"{number(leading['contribution'],True)} per conversion). We're checking whether edits, conversion "
+            "lag, or other factors explain the movement.")

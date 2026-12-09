@@ -198,7 +198,7 @@ export function App() {
             <header className="chat-head">
               <h2>Investigation</h2>
               <div className="actions hidden" id="followup-actions">
-                <Button variant="outline" id="tuesday">Review Tuesday’s change</Button>
+                <Button variant="outline" id="tuesday" className="hidden">Review an edit</Button>
                 <Button variant="outline" id="draft">Draft report</Button>
                 <Button variant="outline" id="toggle-inspector" aria-controls="sidebar" aria-expanded="false">Evidence</Button>
                 <a id="download" className="download hidden">Download draft</a>

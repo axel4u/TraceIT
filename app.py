@@ -1,6 +1,6 @@
 from contextlib import contextmanager
 from dataclasses import asdict
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 import asyncio
 import json
@@ -34,7 +34,8 @@ def load_env_file(path=Path(__file__).with_name(".env")):
 
 load_env_file()
 
-from investigation import DEFAULT_MODEL, MODEL_CHOICES, Investigation, Planner, brief_answer, public_context, render
+from investigation import (DEFAULT_MODEL, MODEL_CHOICES, Investigation, Planner, brief_answer,
+                           is_measurement_edit, public_context, render)
 from metrics import FixtureTools, FixtureValidationError, Scope, event_day
 from sandbox import AnalysisError
 from speech import MAX_AUDIO_BYTES, transcribe
@@ -142,30 +143,44 @@ def packet(kind,**data):
     return json.dumps(dict(type=kind,**data),ensure_ascii=False)+"\n"
 
 
+WEEKDAYS=("monday","tuesday","wednesday","thursday","friday","saturday","sunday")
+EDIT_KINDS=[
+    (("bid","target cpa","maximize clicks"),"bidding change",lambda e:"BID" in e["change_type"]),
+    (("budget",),"budget change",lambda e:"BUDGET" in e["change_type"] or "BUDGET" in e["resource_type"]),
+    (("negative keyword","keyword edit","keyword change"),"keyword change",lambda e:"KEYWORD" in e["change_type"]),
+    (("ad copy","creative edit"),"ad copy change",lambda e:"AD_COPY" in e["change_type"]),
+    (("tracking edit","tracking change","attribution edit","conversion counting","counting change"),
+     "tracking change",is_measurement_edit),
+    (("landing page change","final url","url change"),"final URL change",lambda e:"URL" in e["change_type"]),
+]
+
+
 def select_event(request,events,scope,period):
+    """Return (edit to review, note). The note answers a question about an edit that has no single match."""
     if request.event_id:
         selected=next((event for event in events if event["change_event_id"]==request.event_id),None)
         if selected is None:
             raise ValueError("That edit is outside this investigation timeline.")
-        return selected
+        return selected,None
     text=request.message.lower()
-    edit_type=next((kind for terms,kind in [
-        (("bid","target cpa","maximize clicks"),"BID"),
-        (("budget",),"BUDGET"),
-        (("negative keyword","keyword edit","keyword change"),"KEYWORD"),
-        (("ad copy","creative edit"),"AD_COPY"),
-        (("tracking edit","attribution edit"),"ATTRIBUTION"),
-    ] if any(term in text for term in terms)),None)
-    weekday=next((index for index,day in enumerate(
-        ("monday","tuesday","wednesday","thursday","friday","saturday","sunday"))
-        if day in text),None)
-    if edit_type is None and weekday is None:
-        return None
-    candidates=[event for event in events if period[0]<=event_day(event,scope.timezone)<=period[1]
-                and (edit_type is None or edit_type in event["change_type"]
-                     or edit_type in event["resource_type"])
-                and (weekday is None or date.fromisoformat(event_day(event,scope.timezone)).weekday()==weekday)]
-    return candidates[0] if len(candidates)==1 else None
+    kind=next(((label,test) for terms,label,test in EDIT_KINDS if any(term in text for term in terms)),None)
+    weekday=next((index for index,day in enumerate(WEEKDAYS) if re.search(rf"\b{day}",text)),None)
+    if kind is None and weekday is None:
+        return None,None
+    in_week=[event for event in events if period[0]<=event_day(event,scope.timezone)<=period[1]]
+    on_day=lambda event:weekday is None or date.fromisoformat(event_day(event,scope.timezone)).weekday()==weekday
+    candidates=[event for event in in_week if on_day(event) and (kind is None or kind[1](event))]
+    if len(candidates)==1:
+        return candidates[0],None
+    day=None
+    if weekday is not None:
+        start=date.fromisoformat(period[0])
+        day=(start+timedelta(days=(weekday-start.weekday())%7)).isoformat()
+    if weekday is None and kind and kind[0]=="tracking change":
+        return None,None  # Ads history cannot rule out tracking problems; the tracking hypothesis covers this.
+    return None,dict(asked=kind[0] if kind else None,weekday=WEEKDAYS[weekday].title() if weekday is not None else None,
+                     day=day,matches=len(candidates),
+                     day_events=[event for event in in_week if on_day(event)] if weekday is not None else [])
 
 
 def short_period(start,end):
@@ -337,7 +352,7 @@ def create_app(root=None, database=None, planner_factory=Planner):
                 timeline=run.query("changes",(run.periods[0][0],run.periods[1][1]))
                 events=run.evidence[timeline]["rows"]
                 review=None
-                edit=select_event(request,events,scope,run.periods[1])
+                edit,edit_note=select_event(request,events,scope,run.periods[1])
                 lower=request.message.lower()
                 if not edit and "report" in lower and run.reviews:
                     edit=next(reversed(run.reviews.values()))["event"]
@@ -396,7 +411,8 @@ def create_app(root=None, database=None, planner_factory=Planner):
                         check["activity"]={key:run.activity[key] for key in check["evidence"]}
                 if run.analyses:
                     yield packet("progress",text=f"Verified {len(run.analyses)} sandboxed analysis run(s).")
-                answer=render(run,timeline,ga,review,drilldowns,public,request.message,run.analyses)
+                answer=render(run,timeline,ga,review,drilldowns,public,request.message,run.analyses,
+                              None if review else edit_note)
                 saved=draft(answer,run) if "report" in lower or "draft" in lower else None
                 final=dict(text=answer,comparison=run.comparison,timeline=events,review=review,
                            analyses=[dict(source=key,question=run.evidence[key]["query"]["question"],
