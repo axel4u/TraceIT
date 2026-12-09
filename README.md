@@ -12,7 +12,7 @@ python -m venv .venv
 .\.venv\Scripts\python -m uvicorn app:app --host 127.0.0.1 --port 8080
 ```
 
-Open http://localhost:8080. Use **Investigate last week’s Search CPA**, click a source beside CPA, then select **Review Tuesday’s change**. Open an edit from the timeline with **Test this explanation**. Select **Draft report** and download the draft. In **Settings**, change the client ID to `globex` while keeping the session ID, then send a message to see the permission refusal.
+To use a live model, create `.env` from `.env.example` and add your `LLM_API_KEY`; TraceIT reads it at startup. Open http://localhost:8080. Use **Investigate last week’s Search CPA**, click a source beside CPA, then select **Review Tuesday’s change**. Open an edit from the timeline with **Test this explanation**. Select **Draft report** and download the draft. In **Settings**, change the client ID to `globex` while keeping the session ID, then send a message to see the permission refusal.
 
 The **Evidence** button opens Cause Review, the edit timeline, and sources on demand. Open **Settings** to start a new investigation, switch sessions, or choose System, Light, or Dark.
 
@@ -22,7 +22,7 @@ Start a new Acme investigation with the original interview fixtures. Keep that s
 
 | Prompt | What to check |
 |---|---|
-| Why did Search cost per conversion rise last week, and what should I tell the client? | A short answer gives the CPA change, leading campaign driver, and client takeaway. Open **Investigation details** for the calculation and select a citation to inspect the source. |
+| Why did Search cost per conversion rise last week, and what should I tell the client? | A short answer gives the CPA change, leading campaign driver, and client takeaway. The 3D waterfall shows each campaign’s contribution. Open **Full investigation** for the calculation and select a source label to inspect its rows. |
 | Was it Tuesday’s bidding change? | Cause Review opens the original edit, identifies reused evidence and fresh timing checks, and explains why the edit’s causal effect remains uncertain. |
 | Show me the keyword drill-down. | Keyword and device detail has its own citations and stays outside the campaign contribution sum. |
 | Could a tracking change explain it? | The answer flags the Ads and GA4 discrepancy while preserving uncertainty about its cause. |
@@ -72,7 +72,7 @@ Use the **AI model** menu inside the composer to choose the LiteLLM model for yo
 | `FIXTURES_DIR` | `./fixtures`. Set it to the **parent** directory containing client folders with the supplied six-file schema. |
 | `CHAT_DB` | `work/chat.sqlite3`. Use an alternate database when switching datasets or use a new session to query fresh data. Sessions deliberately preserve cited snapshots. |
 | `LLM_BASE_URL` | LiteLLM proxy base URL, defaults to the interview endpoint. |
-| `LLM_API_KEY` | Optional. Without a key, calculations and deterministic drill-downs work offline. Read the key from the environment. |
+| `LLM_API_KEY` | Optional. Without a key, calculations and deterministic drill-downs work offline. Put it in a `.env` file in the project root (see `.env.example`) or set it in the environment; an environment value takes precedence. |
 | `LLM_MODEL` | `gpt-4.1-mini`. Use a low-cost model supported by your LiteLLM key. |
 | `LLM_MAX_CALLS` | Default 30 API calls per database, hard maximum 60. The proxy key is responsible for enforcing the USD 20 spend ceiling. |
 | `SERPER_API_KEY` | Optional. Ask for public search or a platform outage to query public sources. Only fixed public topic strings go to the public-search provider. |

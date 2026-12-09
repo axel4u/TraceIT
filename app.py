@@ -15,6 +15,25 @@ from fastapi.responses import FileResponse, StreamingResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+
+def load_env_file(path=Path(__file__).with_name(".env")):
+    """Read KEY=value lines from .env. Variables already set in the environment win."""
+    if not path.is_file():
+        return
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, value = line.removeprefix("export ").split("=", 1)
+        name, value = name.strip(), value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        if name and name not in os.environ:
+            os.environ[name] = value
+
+
+load_env_file()
+
 from investigation import DEFAULT_MODEL, MODEL_CHOICES, Investigation, Planner, brief_answer, public_context, render
 from metrics import FixtureTools, FixtureValidationError, Scope, event_day
 from sandbox import AnalysisError
@@ -149,6 +168,41 @@ def select_event(request,events,scope,period):
     return candidates[0] if len(candidates)==1 else None
 
 
+def short_period(start,end):
+    """'Nov 30–Dec 6' style label; None when the range is not a pair of ISO dates."""
+    try:
+        first,last=date.fromisoformat(start),date.fromisoformat(end)
+    except (TypeError,ValueError):
+        return None
+    left=first.strftime("%b ")+str(first.day)
+    if first==last:
+        return left
+    if (first.year,first.month)==(last.year,last.month):
+        return f"{left}–{last.day}"
+    return f"{left}–{last.strftime('%b ')}{last.day}"
+
+
+def source_label(item):
+    """Human-readable name for a cited evidence item, built from its stored query."""
+    query,rows=item["query"],item["rows"]
+    dataset=query["dataset"]
+    if dataset=="analysis":
+        return "Sandboxed analysis"
+    if dataset=="campaign":
+        name=rows[0]["campaign_name"] if query.get("campaign_id") is not None and rows else None
+        label=name or ("Search campaigns" if query.get("campaign_type")=="SEARCH" else "Campaigns")
+    elif dataset=="keyword":
+        label="Keywords"+(f" · {rows[0]['campaign_name']}" if rows else "")
+    elif dataset=="changes":
+        label="Change history"
+    elif dataset=="source_medium":
+        label="GA4 "+(f"{query['session_source']} / {query['session_medium']}" if query.get("session_source") else "source/medium")
+    else:
+        label="GA4 landing pages"
+    period=short_period(query.get("start"),query.get("end"))
+    return label+(f" · {period}" if period else "")
+
+
 def draft(text,run):
     lines=["# Client report draft", "Review status: Pending approval", text,
            "## Sources", "Campaign decomposition: "+run.comparison["method"]]
@@ -192,10 +246,6 @@ def create_app(root=None, database=None, planner_factory=Planner):
         if not entry.is_file():
             raise HTTPException(503, "Build the frontend with npm --prefix frontend ci and npm --prefix frontend run build.")
         return FileResponse(entry)
-
-    @app.get("/trace-object.png")
-    def trace_object():
-        return FileResponse(Path(__file__).parent/"static"/"trace-object.png")
 
     @app.get("/voice")
     def voice_status():
@@ -353,6 +403,7 @@ def create_app(root=None, database=None, planner_factory=Planner):
                                           code=run.evidence[key]["query"]["code"],
                                           result=run.evidence[key]["figures"]["result"])
                                      for key in run.analyses],
+                           sources={key:source_label(item) for key,item in run.evidence.items()},
                            activity=run.activity,report_saved=bool(saved),public=public,
                            model=model,model_used=used_model,
                            summary=brief_answer(run,review,request.message,answer))

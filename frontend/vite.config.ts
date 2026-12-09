@@ -19,7 +19,6 @@ export default defineConfig({
       "/models": fastapi,
       "/sessions": fastapi,
       "/voice": fastapi,
-      "/trace-object.png": fastapi,
     },
   },
 })

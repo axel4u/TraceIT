@@ -1,4 +1,6 @@
 // The React shell owns the controls. This module handles the streamed DOM and browser APIs.
+import { buildWaterfall, initMotion, reveal } from './scene.js';
+
 export function connectInvestigation() {
   const $ = id => document.getElementById(id);
   const make = (tag, text, cls) => {
@@ -271,11 +273,81 @@ export function connectInvestigation() {
   function path(scope, suffix='') {
     return '/sessions/'+encodeURIComponent(scope.session_id)+suffix+'?client_id='+encodeURIComponent(scope.client_id);
   }
+  // Evidence key -> readable label, sent by the server with each answer.
+  const sourceLabels = new Map();
+  function learnSources(final) {
+    for (const [key,label] of Object.entries(final?.sources || {})) sourceLabels.set(key,label);
+  }
   function citation(id, scope) {
-    const btn = make('button', id, 'cite');
-    btn.title = 'Inspect evidence '+id;
+    const label = sourceLabels.get(id);
+    const btn = make('button', undefined, 'cite');
+    btn.type = 'button';
+    btn.append(make('span', label || id));
+    btn.title = (label ? label+' · ' : '')+'evidence '+id;
+    btn.setAttribute('aria-label', 'Inspect source: '+(label || id));
     btn.addEventListener('click', () => showEvidence(id, scope));
     return btn;
+  }
+  const numberFormat = new Intl.NumberFormat(undefined,{maximumFractionDigits:4});
+  function cell(value) {
+    if (value === null || value === undefined) return '—';
+    if (typeof value === 'number') return numberFormat.format(value);
+    return String(value);
+  }
+  function humanize(key) {
+    const text = key.replace(/_/g,' ').replace(/\s+/g,' ').trim();
+    return text.charAt(0).toUpperCase()+text.slice(1);
+  }
+  function table(headers, rows, cls='data') {
+    const node = make('table',undefined,cls);
+    const head = make('thead'), headRow = make('tr');
+    headRow.append(...headers.map(h => make('th',h)));
+    head.append(headRow);
+    const body = make('tbody');
+    for (const row of rows) {
+      const tr = make('tr');
+      tr.append(...row.map((value,index) => {
+        const td = make('td',cell(value));
+        if (typeof value === 'number') td.className = 'num';
+        return td;
+      }));
+      body.append(tr);
+    }
+    node.append(head,body);
+    return node;
+  }
+  // Sandboxed results, shown exactly as returned: baseline/current pairs side by side, the rest as a list.
+  function analysisCard(analysis, scope) {
+    const card = make('figure',undefined,'analysis');
+    const head = make('figcaption');
+    head.append(make('span','Sandboxed analysis','eyebrow'),make('strong',analysis.question || 'Custom analysis'));
+    card.append(head);
+    const result = analysis.result;
+    if (Array.isArray(result)) {
+      const keys = [...new Set(result.flatMap(row => Object.keys(row)))];
+      card.append(table(keys.map(humanize),result.map(row => keys.map(k => row[k]))));
+    } else {
+      const keys = Object.keys(result);
+      const pairs = [], used = new Set();
+      for (const key of keys) {
+        if (!/baseline/.test(key)) continue;
+        const partner = key.replace('baseline','current');
+        if (partner !== key && partner in result) {
+          pairs.push([humanize(key.replace(/_?baseline_?/,' ')), result[key], result[partner]]);
+          used.add(key); used.add(partner);
+        }
+      }
+      if (pairs.length) card.append(table(['Metric','Baseline','Current'],pairs));
+      const rest = keys.filter(k => !used.has(k)).map(k => [humanize(k),result[k]]);
+      if (rest.length) card.append(table(['Metric','Value'],rest,'data compact'));
+    }
+    const foot = make('div',undefined,'analysis-foot');
+    const code = make('button','View code and rows','link');
+    code.type = 'button';
+    code.addEventListener('click',() => showEvidence(analysis.source,scope));
+    foot.append(citation(analysis.source,scope),code);
+    card.append(foot);
+    return card;
   }
   function textWithCitations(node, text, scope, seen) {
     for (const part of text.split(/(\[[a-f0-9]{12}\]|\*\*[^*]+\*\*)/g)) {
@@ -287,7 +359,10 @@ export function connectInvestigation() {
       else node.append(document.createTextNode(part));
     }
   }
-  function message(text, role, scope, summary) {
+  function plain(text) {
+    return text.replace(/\s*\[[a-f0-9]{12}\]/g,'').replace(/\*\*/g,'').trim();
+  }
+  function message(text, role, scope, summary, final) {
     const article = make('article',undefined,'message '+role);
     function paragraph(block, cls, seen) {
       const p=make('p',undefined,cls);
@@ -298,15 +373,32 @@ export function connectInvestigation() {
     const takeawayIndex = blocks.indexOf('**What to tell the client**');
     if (role==='assistant' && summary) {
       const seen = new Set();
-      article.append(paragraph(summary.headline,'answer-headline',seen),
-        make('p',summary.periods,'answer-period'),paragraph(summary.detail,undefined,seen));
-      if (summary.focus) article.append(paragraph(summary.focus,undefined,seen));
-      const takeaway = make('div',undefined,'takeaway');
-      takeaway.append(paragraph('**What to tell the client**'),paragraph(summary.takeaway,undefined,seen));
+      const head = make('header',undefined,'answer-head');
+      head.append(make('span',final?.review ? 'Cause review' : 'Finding','eyebrow'),make('span',summary.periods,'answer-period'));
+      article.append(head,paragraph(summary.headline,'answer-headline',seen),paragraph(summary.detail,'answer-detail',seen));
+      const analysisId = summary.focus?.startsWith('**Custom analysis') && summary.focus.match(/\[([a-f0-9]{12})\]/)?.[1];
+      const analysis = analysisId && final?.analyses?.find(item => item.source === analysisId);
+      if (analysis) article.append(analysisCard(analysis,scope));
+      else if (summary.focus) article.append(paragraph(summary.focus,'answer-detail',seen));
+      const takeaway = make('section',undefined,'takeaway');
+      const label = make('div',undefined,'takeaway-head');
+      const copy = make('button','Copy','link');
+      copy.type = 'button';
+      copy.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(plain(summary.takeaway));
+          copy.textContent = 'Copied';
+        } catch { copy.textContent = 'Copy failed'; }
+        setTimeout(() => { copy.textContent = 'Copy'; }, 1600);
+      });
+      label.append(make('span','What to tell the client','eyebrow'),copy);
+      takeaway.append(label,paragraph(summary.takeaway,undefined,seen));
       article.append(takeaway);
       const details = make('details',undefined,'answer-details');
-      details.append(make('summary','Investigation details'),...blocks.map(block => paragraph(block)));
+      const checks = blocks.filter(block => block.startsWith('**')).length;
+      details.append(make('summary','Full investigation · '+checks+' checks'),...blocks.map(block => paragraph(block)));
       article.append(details);
+      for (const child of article.children) reveal(child);
     } else if (role==='assistant' && takeawayIndex>=3) {
       const main = blocks.slice(0,3);
       const extra = blocks.slice(3,takeawayIndex);
@@ -322,6 +414,7 @@ export function connectInvestigation() {
         article.append(details);
       }
     } else {
+      if (role==='user') article.append(make('span','Question','eyebrow'));
       article.append(...blocks.map(block => paragraph(block)));
     }
     $('starter').classList.add('hidden');
@@ -329,46 +422,85 @@ export function connectInvestigation() {
     $('messages').append(article);
     return article;
   }
-  function jump(element) {
+  function jump(element, block='nearest') {
+    if (!element) return;
     const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
-    element.scrollIntoView({block:'nearest',behavior});
+    element.scrollIntoView({block,behavior});
+  }
+  function showScope(scope) {
+    $('scope-chip').textContent = scope.client_id ? 'Client · '+scope.client_id : '';
   }
   async function showEvidence(id, scope) {
     const panel = $('evidence');
     panel.dataset.selected = id;
     toggleInspector(true);
     selectTab('evidence', true);
-    panel.replaceChildren(make('h3','Source evidence'),make('p','Loading '+id+'…'));
+    panel.replaceChildren(make('p','Loading '+(sourceLabels.get(id) || id)+'…','muted'));
     try {
       const response=await fetch(path(scope,'/evidence/'+id));
       if (!response.ok) throw Error('Source unavailable.');
       const data=await response.json();
       if (panel.dataset.selected!==id) return;
       const q=data.query;
-      panel.replaceChildren(make('h3',q.file),make('p',q.start+' → '+q.end,'muted'),
-        make('p',data.rows.length+' matching source records','muted'));
+      const head=make('header',undefined,'source-head');
+      head.append(make('span',q.dataset==='analysis' ? 'Sandboxed analysis' : 'Tool query','eyebrow'),
+        make('h3',sourceLabels.get(id) || q.file),make('code','evidence '+id,'source-id'));
+      const facts=make('dl',undefined,'facts');
+      const filters=Object.entries({campaign_type:q.campaign_type,campaign_id:q.campaign_id,
+        session_source:q.session_source,session_medium:q.session_medium}).filter(([,v]) => v!==null && v!==undefined);
+      const rows=[
+        ['Source',q.dataset==='analysis' ? 'run_analysis · isolated Python' : q.file],
+        ['Client',q.client_id],
+        q.account_field ? [q.account_field.replace(/_/g,' '),q.account_id] : null,
+        ['Period',q.start+' → '+q.end],
+        filters.length ? ['Filters',filters.map(([k,v]) => k+' = '+v).join(' · ')] : null,
+        ['Rows',data.rows.length.toLocaleString()],
+      ].filter(Boolean);
+      for (const [term,value] of rows) facts.append(make('dt',term),make('dd',String(value)));
+      panel.replaceChildren(head,facts);
       if (data.comparison?.source_ids.includes(id)) {
-        panel.append(make('p',data.comparison.method));
-        const calculation=make('details');
-        calculation.append(make('summary','Verified campaign contributions'),
-          make('pre',JSON.stringify(data.comparison.figures,null,2)));
-        panel.append(calculation);
+        const figures=data.comparison.figures;
+        const block=make('section',undefined,'source-block');
+        block.append(make('h4','Verified campaign contributions'),make('p',data.comparison.method,'method'));
+        if (figures.contributions?.length) {
+          block.append(table(['Campaign','Contribution / conv.'],
+            [...figures.contributions.map(c => [c.name,c.contribution]),['Unexplained remainder',figures.remainder]]));
+        }
+        panel.append(block);
       }
       if (q.code) {
-        panel.append(make('p',q.verification));
-        const code=make('details');
-        code.open=true;
-        code.append(make('summary','Executed code (isolated sandbox)'),make('pre',q.code));
-        const inputs=make('details');
-        inputs.append(make('summary','Scoped inputs and filters'),make('pre',JSON.stringify(q.selections,null,2)));
-        panel.append(code,inputs);
+        const block=make('section',undefined,'source-block');
+        block.append(make('h4','Executed code'),make('p',q.verification,'method'));
+        const pre=make('pre',undefined,'code');
+        for (const line of q.code.replace(/\n+$/,'').split('\n')) pre.append(make('span',line,'line'));
+        block.append(pre);
+        if (q.selections?.length) {
+          block.append(make('h4','Rows read through select()'),
+            table(['Dataset','Period','Filters','Rows'],q.selections.map(s => [s.dataset,
+              (s.start || 'first')+' → '+(s.end || 'last'),
+              Object.entries(s.filters).map(([k,v]) => k+'='+(Array.isArray(v) ? v.join('/') : v)).join(', ') || '—',
+              s.row_count])));
+        }
+        panel.append(block);
       }
-      for (const [label,value] of [['Query and exact filters',q],['Computed metrics',data.figures],['Original source records',data.rows]]) {
-        const details=make('details');
-        details.open=label==='Query and exact filters';
-        details.append(make('summary',label),make('pre',JSON.stringify(value,null,2)));
-        panel.append(details);
+      if (data.rows.length) {
+        const records=make('details',undefined,'source-block');
+        records.open=q.dataset!=='analysis';
+        const preferred=['row_id','change_event_id','date','local_date','timestamp_utc','campaign_name','keyword','device',
+          'session_source','session_medium','landing_page','change_type','old_value','new_value',
+          'cost','clicks','impressions','conversions','sessions','key_event_conversions','purchase_revenue','dataset'];
+        const present=new Set(data.rows.flatMap(row => Object.keys(row)));
+        const columns=preferred.filter(key => present.has(key)).slice(0,8);
+        const shown=data.rows.slice(0,200);
+        records.append(make('summary','Source records · '+data.rows.length.toLocaleString()),
+          table(columns,shown.map(row => columns.map(key => row[key])),'data records'));
+        if (data.rows.length>shown.length) records.append(make('p','First '+shown.length+' rows shown. All rows are in the raw record below.','method'));
+        panel.append(records);
       }
+      const raw=make('details',undefined,'source-block raw');
+      raw.append(make('summary','Raw query, figures and rows (JSON)'),
+        make('pre',JSON.stringify({query:q,figures:data.figures,rows:data.rows},null,2)));
+      panel.append(raw);
     } catch (error) {
       if (panel.dataset.selected===id) panel.replaceChildren(make('p',error.message,'empty'));
     }
@@ -376,7 +508,8 @@ export function connectInvestigation() {
   function showReview(review, scope) {
     if (!review) return;
     const panel=$('review'), event=review.event;
-    panel.replaceChildren(make('h3',event.resource_name),make('div',review.verdict,'verdict'),
+    panel.dataset.verdict=review.verdict.replace(/\s+/g,'-');
+    panel.replaceChildren(make('h3',event.resource_name),Object.assign(make('div',review.verdict,'verdict'),{title:'Verdict'}),
       make('p',event.old_value+' → '+event.new_value),
       make('p',event.timestamp_utc+' · '+event.change_event_id,'muted'),
       make('p','Affected scope: '+review.scope+(review.campaign_id?' · campaign '+review.campaign_id:'')),
@@ -398,35 +531,47 @@ export function connectInvestigation() {
     finish.append(make('h3','What would change the verdict'),make('p',review.what_would_change));
     panel.append(finish);
   }
-  function showComparison(comparison, currency) {
+  function showComparison(comparison, currency, periods='') {
     const area = $('comparison');
     const figures = comparison?.figures;
     if (!Number.isFinite(figures?.baseline?.cpa) || !Number.isFinite(figures?.current?.cpa)) {
       area.classList.add('hidden');
       return;
     }
-    const values = [figures.baseline.cpa, figures.current.cpa];
-    const max = Math.max(...values, 1);
     const format = new Intl.NumberFormat(undefined, {minimumFractionDigits:2,maximumFractionDigits:2});
-    area.replaceChildren(make('h2','Search cost per conversion'));
-    for (const [index,value] of values.entries()) {
-      const row = make('div',undefined,index ? 'metric current' : 'metric');
-      const bar = make('div',undefined,'bar');
-      const fill = make('span');
-      bar.setAttribute('aria-hidden','true');
-      fill.style.width = Math.max(0, value/max*100) + '%';
-      bar.append(fill);
-      row.append(make('span',index ? 'Current period' : 'Baseline period'),bar,
-        make('b',[currency,format.format(value)].filter(Boolean).join(' ')));
-      area.append(row);
-    }
+    const signed = new Intl.NumberFormat(undefined, {minimumFractionDigits:2,maximumFractionDigits:2,signDisplay:'always'});
+    const money = value => [currency,format.format(value)].filter(Boolean).join(' ');
+    const head = make('header',undefined,'summary-head');
+    const title = make('div');
+    title.append(make('span','Search cost per conversion · '+periods,'eyebrow'),
+      make('h2',money(figures.baseline.cpa)+' → '+money(figures.current.cpa)));
+    const stats = make('dl',undefined,'summary-stats');
+    const delta = Number.isFinite(figures.delta) ? signed.format(figures.delta) : '—';
+    const pct = Number.isFinite(figures.percent) ? ' ('+signed.format(figures.percent)+'%)' : '';
+    stats.append(make('dt','Change'),make('dd',delta+pct,'num'),
+      make('dt','Campaigns'),make('dd',String(figures.contributions.length),'num'),
+      make('dt','Remainder'),make('dd',Number.isFinite(figures.remainder) ? format.format(figures.remainder) : '—','num'));
+    head.append(title,stats);
+    const scene = buildWaterfall(figures,currency);
+    scene.setAttribute('role','img');
+    scene.setAttribute('aria-label','Waterfall from baseline CPA '+money(figures.baseline.cpa)+' through each campaign contribution to current CPA '+money(figures.current.cpa)+'.');
+    const legend = make('p','Each step is a campaign’s measured contribution per conversion; the steps and the remainder add up to the change. Values from the verified comparison.','summary-note');
+    const sources = make('div',undefined,'summary-sources');
+    for (const id of comparison.source_ids) sources.append(citation(id,scopeOf()));
+    area.replaceChildren(head,scene,legend,sources);
     area.classList.remove('hidden');
+    reveal(area);
+    refreshMotion?.();
   }
+  let refreshMotion;
+  let currentScope;
+  const scopeOf = () => currentScope || binding();
   function display(final,scope,addMessage=true) {
     if (addMessage) {
-      const article = message(final.text,'assistant',scope,final.summary);
+      learnSources(final);
+      const article = message(final.text,'assistant',scope,final.summary,final);
       article.classList.add('answer-arrival');
-      $('messages').scrollTop = article.offsetTop - $('messages').offsetTop;
+      jump(article,'start');
     }
     showReview(final.review,scope);
     $('followup-actions').classList.remove('hidden');
@@ -437,7 +582,7 @@ export function connectInvestigation() {
       selectTab('timeline');
     }
     const currency = final.text.match(/\b([A-Z]{3}) [\d,.]+ → \1 [\d,.]+/)?.[1];
-    showComparison(final.comparison,currency);
+    showComparison(final.comparison,currency,final.summary?.periods || '');
     if (final.report_saved) {
       $('download').classList.remove('hidden');
       $('download').href=path(scope,'/report');
@@ -461,8 +606,9 @@ export function connectInvestigation() {
     const latest=++revision;
     const model=$('model').value || undefined;
     remember(scope);
-    message(text,'user',scope);
-    $('messages').scrollTop = $('messages').scrollHeight;
+    currentScope = scope;
+    showScope(scope);
+    jump(message(text,'user',scope),'end');
     $('status').textContent='Starting investigation…';
     $('status').setAttribute('data-busy','');
     try {
@@ -487,8 +633,7 @@ export function connectInvestigation() {
               : model === 'offline' ? 'Investigation saved · Offline analysis'
               : liveModels ? 'Investigation saved · Live planner unavailable' : 'Investigation saved.';
           } else if (['refused','error'].includes(result.type)) {
-            message(result.text,'error',scope);
-            $('messages').scrollTop = $('messages').scrollHeight;
+            jump(message(result.text,'error',scope),'end');
             $('status').textContent='';
           } else $('status').textContent=result.text;
         }
@@ -498,6 +643,9 @@ export function connectInvestigation() {
   }
   async function restore() {
     const latest=++revision, scope=binding();
+    currentScope = scope;
+    showScope(scope);
+    sourceLabels.clear();
     remember(scope);
     $('messages').replaceChildren();
     $('workspace').classList.remove('is-active');
@@ -523,11 +671,12 @@ export function connectInvestigation() {
       for (const row of data.messages) {
         if (row.role==='assistant') {
           const final=JSON.parse(row.content);
-          message(final.text,'assistant',scope,final.summary);
+          learnSources(final);
+          message(final.text,'assistant',scope,final.summary,final);
           display(final,scope,false);
         } else message(row.content,'user',scope);
       }
-      $('messages').scrollTop = $('messages').scrollHeight;
+      if (data.messages.length) jump($('messages').lastElementChild,'end');
     } catch (error) { if (latest===revision) $('status').textContent=error.message; }
   }
   $('compose').addEventListener('submit',event => {
@@ -584,6 +733,7 @@ export function connectInvestigation() {
       selectTab(tabNames[destinations[event.key]],true);
     });
   }
+  refreshMotion = initMotion();
   restore();
   loadModels();
   configureDictation();

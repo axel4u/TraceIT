@@ -1,46 +1,137 @@
-import { Activity, ArrowUpRight, Mic, ScanSearch, Settings2, X } from "lucide-react"
+import type { CSSProperties } from "react"
+import { ArrowUpRight, Mic, Settings2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Separator } from "@/components/ui/separator"
 import { Textarea } from "@/components/ui/textarea"
 
+function Mark() {
+  // Three offset sheets: campaign rows, change history and GA4, traced through by one line.
+  return (
+    <svg className="mark" viewBox="0 0 28 28" aria-hidden>
+      <path d="M4 17.5 14 22l10-4.5" />
+      <path d="M4 12.5 14 17l10-4.5" />
+      <path d="M4 7.5 14 3l10 4.5L14 12z" />
+      <path className="mark-trace" d="M14 12v10" />
+    </svg>
+  )
+}
+
 function Header() {
   return (
     <header className="top">
       <div className="top-inner">
         <div className="brand">
-          <span className="brand-mark"><Activity className="icon" aria-hidden /></span>
-          TraceIT
+          <Mark />
+          <span>TraceIT</span>
+          <span className="brand-tag">Search investigation</span>
         </div>
-        <details className="settings" id="settings">
-          <summary><Settings2 className="icon" aria-hidden /> Settings</summary>
-          <div className="settings-panel">
-            <label>
-              Theme
-              <NativeSelect id="theme" defaultValue="system">
-                <NativeSelectOption value="system">System</NativeSelectOption>
-                <NativeSelectOption value="light">Light</NativeSelectOption>
-                <NativeSelectOption value="dark">Dark</NativeSelectOption>
-              </NativeSelect>
-            </label>
-            <Separator />
-            <div className="scope">
-              <label>Client <Input id="client" defaultValue="acme" autoComplete="off" /></label>
-              <label>Session ID <Input id="session" autoComplete="off" /></label>
-              <Button variant="outline" id="open">Open session</Button>
-              <Button variant="outline" id="new-session">New investigation</Button>
+        <div className="top-right">
+          <span className="scope-chip" id="scope-chip" title="Client bound to this session" />
+          <details className="settings" id="settings">
+            <summary><Settings2 className="icon" aria-hidden /> Settings</summary>
+            <div className="settings-panel">
+              <label>
+                Theme
+                <NativeSelect id="theme" defaultValue="system">
+                  <NativeSelectOption value="system">System</NativeSelectOption>
+                  <NativeSelectOption value="light">Light</NativeSelectOption>
+                  <NativeSelectOption value="dark">Dark</NativeSelectOption>
+                </NativeSelect>
+              </label>
+              <Separator />
+              <div className="scope">
+                <label>Client <Input id="client" defaultValue="acme" autoComplete="off" /></label>
+                <label>Session ID <Input id="session" autoComplete="off" /></label>
+                <Button variant="outline" id="open">Open session</Button>
+                <Button variant="outline" id="new-session">New investigation</Button>
+              </div>
             </div>
-          </div>
-        </details>
+          </details>
+        </div>
       </div>
     </header>
+  )
+}
+
+function SourceStack() {
+  const plates = [
+    { name: "Google Ads", detail: "campaign × device × day" },
+    { name: "Change history", detail: "bid, budget, keyword edits" },
+    { name: "GA4", detail: "source / medium × day" },
+  ]
+  return (
+    <div className="stack" id="stack" aria-hidden>
+      <div className="stack-stage">
+        {plates.map((plate, index) => (
+          <div className="plate" key={plate.name} style={{ "--i": index } as CSSProperties}>
+            <div className="plate-face">
+              <span className="plate-label"><b>{String(index + 1).padStart(2, "0")}</b> {plate.name}</span>
+              <span className="plate-detail">{plate.detail}</span>
+              <span className="plate-rows" />
+              <span className="plate-hit" />
+            </div>
+            <i className="plate-edge plate-edge-x" />
+            <i className="plate-edge plate-edge-y" />
+          </div>
+        ))}
+        <i className="trace" />
+      </div>
+    </div>
+  )
+}
+
+function Intro() {
+  const steps = [
+    {
+      title: "Scoped to one client",
+      body: "A session is bound to one client, Ads account and GA4 property. Every tool call checks that binding in code before a file is opened, including code the model writes.",
+    },
+    {
+      title: "Computed, never typed",
+      body: "Figures come from queries and sandboxed analysis runs over source rows. The model chooses what to check; it does not write numbers into the answer.",
+    },
+    {
+      title: "Checked before it is shown",
+      body: "Totals and contributions are recomputed from the rows before an answer renders. Every figure links to its query, filters and row IDs.",
+    },
+  ]
+  return (
+    <section className="intro" id="intro" aria-labelledby="title">
+      <div className="intro-copy">
+        <div className="hero">
+          <p className="eyebrow">Google Ads · GA4 · cost per conversion</p>
+          <h1 id="title">What moved Search&nbsp;CPA?</h1>
+          <p className="lede">
+            Ask about a change. TraceIT compares the periods, splits the movement by campaign,
+            checks the edit history against GA4, and shows the rows behind every number.
+          </p>
+          <p className="scroll-hint">How answers are checked <span aria-hidden>↓</span></p>
+        </div>
+        <ol className="steps">
+          {steps.map((step, index) => (
+            <li className="step" data-step={index} key={step.title}>
+              <span className="step-index">{String(index + 1).padStart(2, "0")}</span>
+              <h2>{step.title}</h2>
+              <p>{step.body}</p>
+            </li>
+          ))}
+        </ol>
+      </div>
+      <div className="intro-visual">
+        <SourceStack />
+      </div>
+    </section>
   )
 }
 
 function Composer() {
   return (
     <div className="entry">
+      <div id="starter" className="starter">
+        <button type="button" id="sample">Investigate last week’s Search CPA</button>
+      </div>
       <div id="status" className="status" role="status" />
       <form id="compose" className="compose">
         <Textarea id="prompt" rows={2} aria-label="Message" placeholder="Ask about campaign performance…" />
@@ -50,6 +141,7 @@ function Composer() {
             <NativeSelect id="model" aria-describedby="model-note">
               <NativeSelectOption value="">Server default</NativeSelectOption>
             </NativeSelect>
+            <small id="model-note" />
           </div>
           <div className="send-tools">
             <Button variant="outline" size="icon" id="voice" aria-label="Start dictation" title="Start dictation" aria-pressed="false">
@@ -60,7 +152,6 @@ function Composer() {
             </Button>
           </div>
         </div>
-        <small id="model-note" />
       </form>
       <p id="voice-status" className="voice-status" role="status" />
     </div>
@@ -77,7 +168,7 @@ function EvidencePane() {
         </Button>
       </div>
       <div className="tabs" role="tablist" aria-label="Evidence views">
-        <Button variant="ghost" role="tab" id="tab-review" aria-controls="pane-review" aria-selected="true">Cause Review</Button>
+        <Button variant="ghost" role="tab" id="tab-review" aria-controls="pane-review" aria-selected="true">Cause review</Button>
         <Button variant="ghost" role="tab" id="tab-timeline" aria-controls="pane-timeline" aria-selected="false" tabIndex={-1}>Edit timeline</Button>
         <Button variant="ghost" role="tab" id="tab-evidence" aria-controls="pane-evidence" aria-selected="false" tabIndex={-1}>Sources</Button>
       </div>
@@ -89,7 +180,7 @@ function EvidencePane() {
         <div id="timeline" className="timeline" />
       </section>
       <section className="panel hidden" id="pane-evidence" role="tabpanel" aria-labelledby="tab-evidence" tabIndex={0}>
-        <div id="evidence"><p className="empty">Select a citation to inspect its calculation and source records.</p></div>
+        <div id="evidence"><p className="empty">Select a source to inspect its query, calculation and rows.</p></div>
       </section>
     </aside>
   )
@@ -101,13 +192,7 @@ export function App() {
       <Header />
       <div className="shell" id="shell">
         <main className="workspace" id="workspace">
-          <section className="hero" aria-labelledby="title">
-            <div>
-              <h1 id="title">What moved Search CPA?</h1>
-              <p>Follow the change from campaigns to source records.</p>
-            </div>
-            <img className="hero-object" src="/trace-object.png" alt="" width={480} height={400} />
-          </section>
+          <Intro />
           <section id="comparison" className="summary hidden" aria-label="Verified Search CPA comparison" />
           <section className="conversation" aria-label="Investigation chat">
             <header className="chat-head">
@@ -119,14 +204,9 @@ export function App() {
                 <a id="download" className="download hidden">Download draft</a>
               </div>
             </header>
-            <div id="starter" className="starter">
-              <Button variant="outline" size="sm" id="sample">
-                <ScanSearch aria-hidden /> Investigate last week’s Search CPA
-              </Button>
-            </div>
             <div id="messages" className="messages" role="log" aria-label="Chat messages" />
-            <Composer />
           </section>
+          <Composer />
         </main>
         <EvidencePane />
       </div>
