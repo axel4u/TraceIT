@@ -46,6 +46,10 @@ def test_reference_and_reuse(tmp_path):
     assert [e["type"] for e in events]==["progress","progress","final"]
     answer=events[-1]
     assert "**What to tell the client**" in answer["text"]
+    brief=answer["summary"]
+    assert "12.94" in brief["headline"] and "17.79" in brief["headline"]
+    assert "2.79" in brief["detail"] and "Search - Generic" in brief["detail"]
+    assert sum(len(brief[field].split()) for field in ("headline","detail","takeaway")) < 65
     comparison=answer["comparison"]["figures"]
     assert comparison["baseline"]["cpa"]==pytest.approx(REF["baseline_cpa"])
     assert comparison["current"]["cpa"]==pytest.approx(REF["current_cpa"])
@@ -65,6 +69,7 @@ def test_reference_and_reuse(tmp_path):
     review=events[-1]["review"]
     assert review["event"]["change_event_id"]==REF["event_id"]
     assert review["verdict"]=="cannot be determined"
+    assert "cannot be determined" in events[-1]["summary"]["detail"]
     assert all(events[-1]["activity"][key]=="Reused session evidence" for key in keys)
     assert all(events[-1]["activity"][key]=="Fresh query" for key in review["before_after"])
     assert len(client.get("/sessions/sample?client_id=acme").json()["messages"])==4

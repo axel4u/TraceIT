@@ -88,6 +88,9 @@ small,.muted{color:var(--muted)}
 .message.assistant{padding:10px 0 13px;border-bottom:1px solid var(--line)}
 .message.assistant::before{content:"TraceIT";display:block;font-size:12px;font-weight:750;color:var(--accent-ink);margin-bottom:7px}
 .message.assistant p{max-width:70ch}
+.message .answer-headline{font-weight:730;font-size:clamp(16px,2vw,19px);letter-spacing:-.018em;line-height:1.36}
+.message .answer-period{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.message .answer-period+p{margin-top:10px}
 .message.user{justify-self:end;max-width:87%;background:var(--soft);padding:9px 13px;border-radius:12px}
 .message.error{background:var(--danger);color:var(--danger-ink);padding:10px 12px;border-radius:9px}
 .message .takeaway{margin:12px 0 0;padding:10px 13px;border-radius:8px;background:var(--positive);color:var(--positive-ink)}
@@ -102,6 +105,7 @@ small,.muted{color:var(--muted)}
 .cite:hover{background:var(--accent-soft)}
 .entry{min-width:0;padding:2px 0;position:sticky;bottom:0;background:var(--bg);z-index:1}
 .status,.voice-status{color:var(--muted);font-size:12px;margin:4px 2px}
+.status[data-busy]::before{display:inline-block;content:"";width:7px;height:7px;border-radius:50%;background:var(--accent);margin-right:7px;vertical-align:1px}
 .voice-status.has-error{color:var(--danger-ink)}
 .status:empty,.voice-status:empty{display:none}
 .compose{
@@ -165,7 +169,14 @@ pre{margin:8px 0 0;overflow:auto;max-height:300px;background:var(--soft);padding
 @media(max-width:345px){.hero h1{font-size:31px}.hero-object{width:75px}}
 @media(prefers-reduced-motion:no-preference){
   .hero-object{animation:arrive .65s cubic-bezier(.2,.75,.3,1) both}
+  .message.answer-arrival{animation:arrive .25s cubic-bezier(.2,.75,.3,1) both}
+  .shell.has-inspector .inspector{animation:evidence-in .27s cubic-bezier(.2,.75,.3,1) both}
+  .bar span{transform-origin:left;animation:compare-in .4s cubic-bezier(.2,.75,.3,1) both}
+  .status[data-busy]::before{animation:thinking 1.35s ease-in-out infinite}
   @keyframes arrive{from{transform:translateY(8px);opacity:.65}to{transform:translateY(0);opacity:1}}
+  @keyframes evidence-in{from{transform:translateX(6px);opacity:.55}to{transform:translateX(0);opacity:1}}
+  @keyframes compare-in{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+  @keyframes thinking{50%{opacity:.45;transform:scale(.72)}}
 }
 </style>
 </head>
@@ -512,38 +523,52 @@ function citation(id, scope) {
   btn.addEventListener('click', () => showEvidence(id, scope));
   return btn;
 }
-function textWithCitations(node, text, scope) {
+function textWithCitations(node, text, scope, seen) {
   for (const part of text.split(/(\[[a-f0-9]{12}\]|\*\*[^*]+\*\*)/g)) {
-    if (/^\[[a-f0-9]{12}\]$/.test(part)) node.append(citation(part.slice(1,-1),scope));
+    if (/^\[[a-f0-9]{12}\]$/.test(part)) {
+      if (!seen?.has(part)) node.append(citation(part.slice(1,-1),scope));
+      seen?.add(part);
+    }
     else if (part.startsWith('**') && part.endsWith('**')) node.append(make('strong',part.slice(2,-2)));
     else node.append(document.createTextNode(part));
   }
 }
-function message(text, role, scope) {
+function message(text, role, scope, summary) {
   const article = make('article',undefined,'message '+role);
-  function paragraph(block) {
-    const p=make('p');
-    textWithCitations(p,block,scope);
+  function paragraph(block, cls, seen) {
+    const p=make('p',undefined,cls);
+    textWithCitations(p,block,scope,seen);
     return p;
   }
   const blocks = text.split('\n\n');
   const takeawayIndex = blocks.indexOf('**What to tell the client**');
-  if (role==='assistant' && takeawayIndex>=3) {
+  if (role==='assistant' && summary) {
+    const seen = new Set();
+    article.append(paragraph(summary.headline,'answer-headline',seen),
+      make('p',summary.periods,'answer-period'),paragraph(summary.detail,undefined,seen));
+    if (summary.focus) article.append(paragraph(summary.focus,undefined,seen));
+    const takeaway = make('div',undefined,'takeaway');
+    takeaway.append(paragraph('**What to tell the client**'),paragraph(summary.takeaway,undefined,seen));
+    article.append(takeaway);
+    const details = make('details',undefined,'answer-details');
+    details.append(make('summary','Investigation details'),...blocks.map(block => paragraph(block)));
+    article.append(details);
+  } else if (role==='assistant' && takeawayIndex>=3) {
     const main = blocks.slice(0,3);
     const extra = blocks.slice(3,takeawayIndex);
     const reviewIndex = extra.findIndex(block => block.startsWith('**Cause Review'));
     if (reviewIndex>=0) main.push(...extra.splice(reviewIndex,1));
-    article.append(...main.map(paragraph));
+    article.append(...main.map(block => paragraph(block)));
     const takeaway = make('div',undefined,'takeaway');
-    takeaway.append(...blocks.slice(takeawayIndex).map(paragraph));
+    takeaway.append(...blocks.slice(takeawayIndex).map(block => paragraph(block)));
     article.append(takeaway);
     if (extra.length) {
       const details = make('details',undefined,'answer-details');
-      details.append(make('summary','Investigation details'),...extra.map(paragraph));
+      details.append(make('summary','Investigation details'),...extra.map(block => paragraph(block)));
       article.append(details);
     }
   } else {
-    article.append(...blocks.map(paragraph));
+    article.append(...blocks.map(block => paragraph(block)));
   }
   $('starter').classList.add('hidden');
   $('workspace').classList.add('is-active');
@@ -636,7 +661,8 @@ function showComparison(comparison, currency) {
 }
 function display(final,scope,addMessage=true) {
   if (addMessage) {
-    const article = message(final.text,'assistant',scope);
+    const article = message(final.text,'assistant',scope,final.summary);
+    article.classList.add('answer-arrival');
     $('messages').scrollTop = article.offsetTop - $('messages').offsetTop;
   }
   showReview(final.review,scope);
@@ -675,6 +701,7 @@ async function send(text,event_id,scope=binding()) {
   message(text,'user',scope);
   $('messages').scrollTop = $('messages').scrollHeight;
   $('status').textContent='Starting investigation…';
+  $('status').setAttribute('data-busy','');
   try {
     const response=await fetch('/chat',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({...scope,message:text,event_id,model})});
@@ -704,6 +731,7 @@ async function send(text,event_id,scope=binding()) {
       }
     }
   } catch (error) { if (latest===revision) $('status').textContent=error.message; }
+  finally { if (latest===revision) $('status').removeAttribute('data-busy'); }
 }
 async function restore() {
   const latest=++revision, scope=binding();
@@ -722,6 +750,7 @@ async function restore() {
   $('evidence').replaceChildren(make('p','Select a citation in chat or Cause Review to inspect its calculation and source records.','empty'));
   $('download').classList.add('hidden');
   $('status').textContent='';
+  $('status').removeAttribute('data-busy');
   try {
     const response=await fetch(path(scope));
     if (latest!==revision) return;
@@ -731,7 +760,7 @@ async function restore() {
     for (const row of data.messages) {
       if (row.role==='assistant') {
         const final=JSON.parse(row.content);
-        message(final.text,'assistant',scope);
+        message(final.text,'assistant',scope,final.summary);
         display(final,scope,false);
       } else message(row.content,'user',scope);
     }

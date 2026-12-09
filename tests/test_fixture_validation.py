@@ -75,3 +75,23 @@ def test_withholds_partial_period_cpa_and_ga4_comparison(fixture_set):
     assert "Comparison unavailable" in final["text"] and "2026-12-06" in final["text"]
     assert "GA4 comparison is incomplete" in final["text"]
     assert "GA4 key events and Ads Search conversions differ" not in final["text"]
+
+
+def test_replacement_dates_and_client_use_the_same_schema(fixture_set):
+    folder, client = fixture_set
+    for dataset in ("campaign", "source_medium"):
+        def shift(document):
+            for index, row in enumerate(document["rows"]):
+                row["date"] = (date.fromisoformat(row["date"]) + timedelta(days=28)).isoformat()
+                if dataset == "campaign" and index >= 7:
+                    row["cost"] = 14
+        edit(folder, dataset, shift)
+    question = "Compare 2026-12-21 to 2026-12-27 with 2026-12-28 to 2027-01-03."
+    response = client.post("/chat", json=dict(client_id="synthetic", session_id="new-periods",
+                                            message=question, model="offline"))
+    final = json.loads(response.text.splitlines()[-1])
+    assert final["type"] == "final"
+    assert final["comparison"]["figures"]["baseline"]["cpa"] == 5
+    assert final["comparison"]["figures"]["current"]["cpa"] == 7
+    assert "2027-01-03" in final["summary"]["periods"]
+    assert "7.00" in final["summary"]["headline"]

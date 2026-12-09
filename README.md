@@ -53,6 +53,12 @@ Set alternate data before starting Uvicorn, for example `$env:FIXTURES_DIR = 'C:
 
 The scope is assigned at session creation and follows the session ID. This is a localhost fixture app. A deployed version would require authenticated users and server-side account entitlements before sessions can be created or read.
 
+### Evaluating with your fixtures
+
+1. Use the same directory and JSON schema described in the interview brief. Put each client’s directory directly under the fixture root. For example, if your metadata is at `C:\review\fixtures\test-client\meta.json`, the fixture root is `C:\review\fixtures` and the client ID is `test-client`. Keep the client, Ads account, and GA4 property IDs consistent across the applicable files.
+2. In the terminal that starts TraceIT, set `$env:FIXTURES_DIR = 'C:\review\fixtures'` and run `python -m uvicorn app:app --host 127.0.0.1 --port 8080` with the project dependencies installed. Restart Uvicorn when changing the fixture root.
+3. In TraceIT, open **Settings**, enter `test-client`, and click **New investigation**. If the replacement data uses a different reporting window, ask, for example, “Compare Search CPA for 2026-10-05 to 2026-10-11 versus 2026-10-12 to 2026-10-18.” Start with the baseline dates and use periods covered by your fixtures. A new session prevents earlier saved evidence from being reused against changed data.
+
 TraceIT checks the fixture schema, account IDs, currency, timezone, unique row IDs, expected row grain, and numeric fields before aggregation. A missing Search date suppresses the period CPA comparison, and a missing paid Google date suppresses the GA4 cross-check. Supply Ads cost in account currency as specified by the fixture schema. A correctly formatted file can still contain upstream reporting errors, so reconcile exported totals against the source.
 
 ## Evidence and tests

@@ -14,7 +14,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
-from investigation import DEFAULT_MODEL, MODEL_CHOICES, Investigation, Planner, public_context, render
+from investigation import DEFAULT_MODEL, MODEL_CHOICES, Investigation, Planner, brief_answer, public_context, render
 from metrics import FixtureTools, FixtureValidationError, Scope, event_day
 from speech import MAX_AUDIO_BYTES, transcribe
 
@@ -321,7 +321,8 @@ def create_app(root=None, database=None, planner_factory=Planner):
                 saved=draft(answer,run) if "report" in lower or "draft" in lower else None
                 final=dict(text=answer,comparison=run.comparison,timeline=events,review=review,
                            activity=run.activity,report_saved=bool(saved),public=public,
-                           model=model,model_used=used_model)
+                           model=model,model_used=used_model,
+                           summary=brief_answer(run,review,request.message,answer))
                 if store.publish(request.session_id,revision,run.snapshot(),final,saved):
                     yield packet("final",**final)
                 else:

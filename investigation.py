@@ -215,6 +215,58 @@ def missing_query_dates(item):
     return daterange((query["start"], query["end"])) - {row["date"] for row in item["rows"]}
 
 
+def brief_answer(run, review, message, full_answer):
+    """Summarize already-verified results without copying the audit trail into chat."""
+    figures = run.comparison["figures"]
+    sources = cite(*run.comparison["source_ids"])
+    currency = run.scope.currency
+    periods = " vs ".join(" to ".join(period) for period in reversed(run.periods))
+    if figures["delta"] is None:
+        missing = [day for window in figures["coverage"] for day in window]
+        detail = ("Missing Search dates: " + ", ".join(missing) + "." if missing
+                  else "At least one period has no recorded conversions.")
+        return dict(headline="Search CPA comparison unavailable", detail=detail+" "+sources,
+                    takeaway="We need complete Search cost and conversion data before quantifying the change. "+sources,
+                    periods=periods)
+
+    baseline = number(figures["baseline"]["cpa"])
+    current = number(figures["current"]["cpa"])
+    delta = figures["delta"]
+    direction = "rose" if delta >= .005 else "fell" if delta <= -.005 else "held steady"
+    change = figures["percent"]
+    headline = f"Search CPA {direction} · {currency} {baseline} → {currency} {current}"
+    if change is not None and abs(change) >= .005:
+        headline += f" ({number(change, True)}%)"
+    headline += " " + sources
+    lead = figures["contributions"][0]
+    detail = (
+        f"{lead['name']} had the largest measured impact "
+        f"({currency} {number(lead['contribution'], True)} per conversion). {sources}"
+        if abs(lead["contribution"]) >= .005 else
+        f"No campaign contribution reached one cent per conversion. {sources}"
+    )
+    takeaway = (
+        f"Search CPA {direction}. We’re checking whether account edits or other factors explain the movement. {sources}"
+        if direction != "held steady" else f"Search CPA was essentially unchanged at the displayed precision. {sources}"
+    )
+    if review:
+        event_source = cite(review["evidence"][0])
+        verdict = review["verdict"]
+        edit = review["event"]
+        detail = f"**Edit verdict: {verdict}.** {edit['resource_name']}, {review['event_day']}. {event_source}"
+        takeaway = (
+            "The timing check cannot establish whether the edit drove the change. "
+            if verdict == "cannot be determined" else review["reason"] + " "
+        ) + cite(*review["evidence"])
+    question = message.lower()
+    focus_labels = (("keyword", "**Keyword/device detail"), ("landing", "**Landing page detail"),
+                    ("device", "**Device detail"), ("outage", "**Platform outage"),
+                    ("tracking", "**Tracking or attribution change"))
+    selected = next((label for term,label in focus_labels if term in question), None)
+    focus = next((line for line in full_answer.split("\n\n") if selected and line.startswith(selected)), None)
+    return dict(headline=headline, detail=detail, takeaway=takeaway, periods=periods, focus=focus)
+
+
 def render(run, timeline, ga, review, drilldowns, public=None, message=""):
     verify(run.evidence,run.comparison)
     current = run.comparison["figures"]
