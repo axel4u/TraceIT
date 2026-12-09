@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, StreamingResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from investigation import DEFAULT_MODEL, MODEL_CHOICES, Investigation, Planner, public_context, render
-from metrics import FixtureTools, Scope, event_day
+from metrics import FixtureTools, FixtureValidationError, Scope, event_day
 
 REFUSAL = "Permission refused. This session can only access its bound client, Ads account and GA4 property."
 
@@ -209,6 +209,9 @@ def create_app(root=None, database=None, planner_factory=Planner):
         except (PermissionError,FileNotFoundError):
             return StreamingResponse(iter([packet("refused",text=REFUSAL)]),
                                      status_code=403,media_type="application/x-ndjson")
+        except FixtureValidationError as error:
+            return StreamingResponse(iter([packet("error",text=str(error))]),
+                                     status_code=422,media_type="application/x-ndjson")
 
         async def stream():
             active=lambda:store.active(request.session_id,revision)

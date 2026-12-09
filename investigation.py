@@ -9,7 +9,7 @@ import time
 import httpx
 from openai import AsyncOpenAI, OpenAIError, RateLimitError
 
-from metrics import compare, event_day, verify
+from metrics import compare, daterange, event_day, verify
 
 DEFAULT = (("2026-11-23","2026-11-29"),("2026-11-30","2026-12-06"))
 OPS = ("campaign", "keyword", "device", "changes", "source_medium", "landing")
@@ -210,6 +210,11 @@ def cite(*ids):
     return " ".join("["+key+"]" for key in ids)
 
 
+def missing_query_dates(item):
+    query = item["query"]
+    return daterange((query["start"], query["end"])) - {row["date"] for row in item["rows"]}
+
+
 def render(run, timeline, ga, review, drilldowns, public=None, message=""):
     verify(run.evidence,run.comparison)
     current = run.comparison["figures"]
@@ -217,14 +222,18 @@ def render(run, timeline, ga, review, drilldowns, public=None, message=""):
     ads = run.comparison["source_ids"]
     currency = run.scope.currency
     baseline,latest = [" to ".join(period) for period in run.periods]
-    lines = [f"**Search CPA | {latest} versus {baseline}**",
-             f"{currency} {number(prior['cpa'])} → {currency} {number(new['cpa'])}. "
-             f"Spend {number(prior['cost'])} → {number(new['cost'])}; "
-             f"Ads conversions {number(prior['conversions'])} → {number(new['conversions'])}. {cite(*ads)}"]
-    if current["delta"] is None:
+    lines = [f"**Search CPA | {latest} versus {baseline}**"]
+    if any(current["coverage"]):
+        missing_dates = ", ".join(day for window in current["coverage"] for day in window)
+        lines.append(f"**Comparison unavailable:** Search records are missing for {missing_dates}. {cite(*ads)}")
+    else:
+        lines.append(f"{currency} {number(prior['cpa'])} → {currency} {number(new['cpa'])}. "
+                     f"Spend {number(prior['cost'])} → {number(new['cost'])}; "
+                     f"Ads conversions {number(prior['conversions'])} → {number(new['conversions'])}. {cite(*ads)}")
+    if current["delta"] is None and not any(current["coverage"]):
         lines.append("**Cannot be determined:** a period has missing data or zero conversions. "
                      f"Missing Search dates: {current['coverage']}. {cite(*ads)}")
-    else:
+    elif current["delta"] is not None:
         lines.extend([f"**Measured change:** {currency} {number(current['delta'],True)} "
                       f"({number(current['percent'],True)}%). {cite(*ads)}",
                       "**Supported — measured campaign contributions**"])
@@ -236,18 +245,24 @@ def render(run, timeline, ga, review, drilldowns, public=None, message=""):
         lines.append(f"Unexplained arithmetic remainder: {currency} {number(current['remainder'])}. "
                      f"Values are rounded for display. {cite(*ads)}")
     paid = [run.evidence[key]["figures"]["total"] for key in ga]
-    lines.append("**GA4 paid Google cross-check** · session_source = google AND session_medium = cpc. "
-                 f"Sessions {number(paid[0]['sessions'])} → {number(paid[1]['sessions'])}; "
-                 f"key events {number(paid[0]['key_event_conversions'])} → {number(paid[1]['key_event_conversions'])}; "
-                 f"purchase revenue {currency} {number(paid[0]['purchase_revenue'])} → {number(paid[1]['purchase_revenue'])}. {cite(*ga)}")
-    if any(item["key_event_conversions"] is None for item in paid):
-        lines.append(f"The GA4 cross-check is incomplete because paid Google key-event data is missing. {cite(*ga)}")
-    elif [item["key_event_conversions"] for item in paid] != [prior["conversions"],new["conversions"]]:
-        lines.append("GA4 key events and Ads Search conversions differ. GA4 here has no Ads "
-                     f"campaign-type filter and uses its own attribution and event definitions. {cite(*ads,*ga)}")
+    ga_missing = sorted(set().union(*(missing_query_dates(run.evidence[key]) for key in ga)))
+    lines.append("**GA4 paid Google cross-check** · session_source = google AND session_medium = cpc.")
+    if ga_missing:
+        lines.append(f"The GA4 comparison is incomplete. No paid Google rows were supplied for "
+                     f"{', '.join(ga_missing)}. {cite(*ga)}")
+    else:
+        lines.append(f"Sessions {number(paid[0]['sessions'])} → {number(paid[1]['sessions'])}; "
+                     f"key events {number(paid[0]['key_event_conversions'])} → {number(paid[1]['key_event_conversions'])}; "
+                     f"purchase revenue {currency} {number(paid[0]['purchase_revenue'])} → {number(paid[1]['purchase_revenue'])}. {cite(*ga)}")
+        if not any(current["coverage"]) and [item["key_event_conversions"] for item in paid] != [prior["conversions"],new["conversions"]]:
+            lines.append("GA4 key events and Ads Search conversions differ. GA4 here has no Ads "
+                         f"campaign-type filter and uses its own attribution and event definitions. {cite(*ads,*ga)}")
     for name,ids in drilldowns.items():
         label, metric = {"keyword":("Keyword/device","cost"),"landing":("Landing page","sessions"),
                          "device":("Device","cost")}[name]
+        if any(missing_query_dates(run.evidence[key]) for key in ids):
+            lines.append(f"**{label} detail unavailable** · records are missing on one or more dates. {cite(*ids)}")
+            continue
         dataset = run.evidence[ids[0]]["query"]["dataset"]
         groups = []
         for key in ids:
@@ -280,7 +295,8 @@ def render(run, timeline, ga, review, drilldowns, public=None, message=""):
         if ids:
             samples=[run.evidence[key] for key in ids]
             parts=[f"{item['query']['start']} to {item['query']['end']}: "
-                   f"{currency} {number(item['figures']['total']['cpa'])} CPA" for item in samples]
+                   + ("CPA unavailable for incomplete window" if missing_query_dates(item)
+                    else f"{currency} {number(item['figures']['total']['cpa'])} CPA") for item in samples]
             lines.append("Full-day timing check · "+"; ".join(parts)+". "+cite(*ids))
         lines.append(review["reason"]+" "+cite(*review["evidence"]))
         lines.append("Evidence that would change the verdict: "+review["what_would_change"])

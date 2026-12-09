@@ -1,10 +1,11 @@
 from dataclasses import dataclass
 from datetime import date, timedelta, datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from collections import defaultdict
 from decimal import Decimal
 import json
+from math import isfinite
 import re
 
 FILES = {
@@ -16,6 +17,73 @@ FILES = {
 }
 ADS_FIELDS = ("cost", "conversions", "clicks", "impressions")
 GA_FIELDS = ("sessions", "key_event_conversions", "purchase_revenue")
+DIMENSIONS = {
+    "campaign": ("campaign_id", "device"),
+    "keyword": ("campaign_id", "ad_group", "keyword", "match_type", "device"),
+    "source_medium": ("session_source", "session_medium"),
+    "landing": ("session_source", "session_medium", "landing_page"),
+}
+
+
+class FixtureValidationError(ValueError):
+    pass
+
+
+def fixture_date(value):
+    if not isinstance(value, str) or date.fromisoformat(value).isoformat() != value:
+        raise ValueError("Dates must use YYYY-MM-DD.")
+    return value
+
+
+def validate_rows(dataset, records):
+    filename = FILES[dataset] + ".json"
+    if not isinstance(records, list):
+        raise FixtureValidationError(f"{filename}: expected a rows array.")
+    identifiers, grains = set(), set()
+    id_key = "change_event_id" if dataset == "changes" else "row_id"
+    for index, row in enumerate(records, 1):
+        try:
+            if not isinstance(row, dict):
+                raise ValueError("expected a row object")
+            row_id = row.get(id_key)
+            if not isinstance(row_id, str) or not row_id.strip() or row_id in identifiers:
+                raise ValueError(f"missing or duplicate {id_key}")
+            identifiers.add(row_id)
+            if dataset == "changes":
+                timestamp = datetime.fromisoformat(row["timestamp_utc"])
+                if timestamp.utcoffset() != timedelta(0):
+                    raise ValueError("expected a UTC change timestamp")
+                if any(not isinstance(row.get(field), str) or not row[field].strip()
+                       for field in ("resource_name", "resource_type", "change_type")):
+                    raise ValueError("missing change resource or type")
+                if not all(field in row for field in ("old_value", "new_value")):
+                    raise ValueError("missing original or updated value")
+                continue
+            day = fixture_date(row.get("date"))
+            for field in DIMENSIONS[dataset]:
+                value = row.get(field)
+                if field == "campaign_id" and type(value) is int:
+                    continue
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(f"invalid {field}")
+            grain = (day, *(row[field] for field in DIMENSIONS[dataset]))
+            if grain in grains:
+                raise ValueError("duplicate row at the declared dataset grain")
+            grains.add(grain)
+            if dataset == "campaign" and any(
+                not isinstance(row.get(field), str) or not row[field].strip()
+                for field in ("campaign_type", "campaign_name")
+            ):
+                raise ValueError("missing campaign type or name")
+            fields = ADS_FIELDS if dataset in ("campaign", "keyword") else GA_FIELDS
+            for field in fields:
+                value = row.get(field)
+                if type(value) not in (int, float) or not isfinite(value):
+                    raise ValueError(f"{field} must be a finite number")
+                if field != "purchase_revenue" and value < 0:
+                    raise ValueError(f"{field} must be nonnegative")
+        except (KeyError, TypeError, ValueError, OverflowError) as error:
+            raise FixtureValidationError(f"{filename}, row {index}: {error}.") from error
 
 
 @dataclass(frozen=True)
@@ -44,12 +112,25 @@ class FixtureTools:
         path = (folder / (name + ".json")).resolve()
         if path.parent != folder or path.name != name + ".json":
             raise PermissionError("Invalid fixture path.")
-        return json.loads(path.read_text(encoding="utf-8-sig"))
+        try:
+            document = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (UnicodeError, json.JSONDecodeError) as error:
+            raise FixtureValidationError(f"{name}.json: invalid JSON or text encoding.") from error
+        if not isinstance(document, dict):
+            raise FixtureValidationError(f"{name}.json: expected a JSON object.")
+        return document
 
     def bind(self, client_id):
         metadata = self.read(client_id, "meta")
-        if metadata["client_id"] != client_id:
+        if metadata.get("client_id") != client_id:
             raise PermissionError("Client metadata mismatch.")
+        for key in Scope.__annotations__:
+            if not isinstance(metadata.get(key), str) or not metadata[key].strip():
+                raise FixtureValidationError(f"meta.json: missing or invalid {key}.")
+        try:
+            ZoneInfo(metadata["timezone"])
+        except (ZoneInfoNotFoundError, ValueError) as error:
+            raise FixtureValidationError("meta.json: expected a valid IANA timezone.") from error
         return Scope(**{key: metadata[key] for key in Scope.__annotations__})
 
     def query(self, scope, *, client_id, google_ads_customer_id, ga4_property,
@@ -63,8 +144,12 @@ class FixtureTools:
             raise ValueError("Invalid date range.")
         document = self.read(client_id, FILES[dataset])
         account_field = "ga4_property" if dataset in ("source_medium", "landing") else "google_ads_customer_id"
-        if document["client_id"] != client_id or document[account_field] != getattr(scope, account_field):
+        if document.get("client_id") != client_id or document.get(account_field) != getattr(scope, account_field):
             raise PermissionError("Fixture dataset scope mismatch.")
+        for field in ("currency", "timezone"):
+            if document.get(field) != getattr(scope, field):
+                raise FixtureValidationError(f"{FILES[dataset]}.json: {field} differs from meta.json.")
+        validate_rows(dataset, document.get("rows"))
         rows = []
         for row in document["rows"]:
             day = row.get("date")
@@ -112,12 +197,7 @@ def calculate(dataset, rows):
     if dataset == "changes":
         return {}
     fields = GA_FIELDS if dataset in ("source_medium", "landing") else ADS_FIELDS
-    dimensions = {
-        "campaign": ("campaign_id", "device"),
-        "keyword": ("campaign_id", "ad_group", "keyword", "match_type", "device"),
-        "source_medium": ("session_source", "session_medium"),
-        "landing": ("session_source", "session_medium", "landing_page"),
-    }[dataset]
+    dimensions = DIMENSIONS[dataset]
     groups = defaultdict(list)
     for row in rows:
         groups[tuple(row[key] for key in dimensions)].append(row)
@@ -148,11 +228,14 @@ def compare(left, right, periods):
     result = dict(baseline=old, current=new, contributions=[], delta=None, percent=None,
                   remainder=None, coverage=[sorted(daterange(p)-{r["date"] for r in rows})
                                             for p, rows in zip(periods, (left,right))])
+    for total, missing_days in zip(totals, result["coverage"]):
+        if missing_days:
+            total["cpa"] = None
     if any(not t["conversions"] or t["cpa"] is None for t in totals) or any(result["coverage"]):
         return result
     result["delta"] = new["cpa"]-old["cpa"]
     result["percent"] = divide(100*result["delta"],old["cpa"])
-    for cid in sorted({r["campaign_id"] for r in left+right}):
+    for cid in sorted({r["campaign_id"] for r in left+right}, key=str):
         before, after = [[r for r in rows if r["campaign_id"]==cid] for rows in (left,right)]
         a, b = [aggregate(rows, ADS_FIELDS) if rows else dict.fromkeys(ADS_FIELDS,0)
                 for rows in (before,after)]

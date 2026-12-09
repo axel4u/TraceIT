@@ -38,6 +38,8 @@ Set alternate data before starting Uvicorn, for example `$env:FIXTURES_DIR = 'C:
 
 The scope is assigned at session creation and follows the session ID. This is a localhost fixture app. A deployed version would require authenticated users and server-side account entitlements before sessions can be created or read.
 
+TraceIT checks the fixture schema, account IDs, currency, timezone, unique row IDs, expected row grain, and numeric fields before aggregation. A missing Search date suppresses the period CPA comparison, and a missing paid Google date suppresses the GA4 cross-check. Supply Ads cost in account currency as specified by the fixture schema. A correctly formatted file can still contain upstream reporting errors, so reconcile exported totals against the source.
+
 ## Evidence and tests
 
 ```powershell
@@ -45,6 +47,6 @@ The scope is assigned at session creation and follows the session ID. This is a 
 .\.venv\Scripts\python capture_transcripts.py
 ```
 
-If a listener is unavailable, `capture_transcripts.py --asgi` exercises the same endpoints through FastAPI’s in-process transport. Run transcript capture without a model key to keep it deterministic. The quota test runs in a public checkout. To run the full suite, copy the original fixtures and `tests/reference.json` from the private interview package into this checkout. The recording, three HTTP transcripts, saved draft, and one-page write-up are provided separately for interview review. Evidence is available from `GET /sessions/{session_id}/evidence/{key}?client_id={client_id}`.
+If a listener is unavailable, `capture_transcripts.py --asgi` exercises the same endpoints through FastAPI’s in-process transport. Run transcript capture without a model key to keep it deterministic. The quota and synthetic fixture-validation tests run in a public checkout. To run the full suite, copy the original fixtures and `tests/reference.json` from the private interview package into this checkout. The recording, three HTTP transcripts, saved draft, and one-page write-up are provided separately for interview review. Evidence is available from `GET /sessions/{session_id}/evidence/{key}?client_id={client_id}`.
 
 For every campaign, divide its change in spend minus its change in conversions valued at baseline Search CPA by current total Search conversions. Contributions use the same denominator and sum to the total CPA change. Campaigns absent in a period contribute zero spend and conversions for that period. Keyword and device views describe overlapping slices and are excluded from that sum. If either period lacks Search dates or has zero conversions, the decomposition is unavailable. The timing check excludes the local day of an edit because the fixtures are daily.
