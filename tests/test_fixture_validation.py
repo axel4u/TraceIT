@@ -127,3 +127,14 @@ def test_last_week_falls_back_to_latest_campaign_date(fixture_set):
     final = chat(client)[-1]
     assert final["type"] == "final"
     assert final["summary"]["periods"] == "2026-11-16 to 2026-11-22 vs 2026-11-09 to 2026-11-15"
+
+
+def test_names_a_missing_keyword_campaign_name(fixture_set):
+    folder, client = fixture_set
+    row = dict(row_id="kw-1", date="2026-12-01", campaign_id=1, ad_group="AG", keyword="shoes", match_type="PHRASE",
+               device="MOBILE", cost=1, conversions=0, clicks=1, impressions=10)
+    edit(folder, "keyword", lambda doc: doc["rows"].append(row))
+    response = client.post("/chat", json=dict(client_id="synthetic", session_id="keywords",
+                                            message="Show me the keyword drill-down.", model="offline"))
+    final = json.loads(response.text.splitlines()[-1])
+    assert final["type"] == "error" and "row 1: missing campaign_name" in final["text"]

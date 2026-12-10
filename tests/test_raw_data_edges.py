@@ -17,12 +17,12 @@ def stats(cost, conversions, clicks=100, impressions=1000):
     return dict(cost=cost, conversions=conversions, clicks=clicks, impressions=impressions)
 
 
-def write_client(root, client_id, campaigns, *, ga4=True):
+def write_client(root, client_id, campaigns, *, ga4=True, timezone="UTC", changes=()):
     """campaigns: (campaign_id, name, type, day_index -> stats or None)."""
     folder = root / client_id
     folder.mkdir(parents=True)
     meta = dict(client_id=client_id, google_ads_customer_id="ads-1", ga4_property="ga4-1",
-                currency="USD", timezone="UTC", data_start=DAYS[0], data_end=DAYS[-1])
+                currency="USD", timezone=timezone, data_start=DAYS[0], data_end=DAYS[-1])
     (folder / "meta.json").write_text(json.dumps(meta))
     campaign_rows = [dict(row_id=f"{cid}-{index}", date=day, campaign_id=cid, campaign_type=kind,
                           campaign_name=name, device="MOBILE", **values)
@@ -31,7 +31,7 @@ def write_client(root, client_id, campaigns, *, ga4=True):
     ga4_rows = [dict(row_id=f"ga-{index}", date=day, session_source="google", session_medium="cpc",
                      sessions=10, key_event_conversions=2, purchase_revenue=40)
                 for index, day in enumerate(DAYS)] if ga4 else []
-    rows = dict(campaign=campaign_rows, source_medium=ga4_rows)
+    rows = dict(campaign=campaign_rows, source_medium=ga4_rows, changes=list(changes))
     for dataset, name in FILES.items():
         (folder / (name + ".json")).write_text(json.dumps(dict(meta, rows=rows.get(dataset, []))))
 
@@ -160,3 +160,23 @@ def test_fixture_check_reports_what_the_app_will_do(tmp_path):
     assert "Last week: 2026-11-30 to 2026-12-06 vs 2026-11-23 to 2026-11-29" in report
     report = "\n".join(check(tools, "zero"))
     assert "baseline week has 0 Search conversions" in report and "no GA4 cross-check" in report
+
+
+def test_missing_data_is_reported_as_missing_not_refused(tmp_path):
+    def first_event(root, client_id):
+        with TestClient(create_app(root, tmp_path / f"{root.name}.db")) as client:
+            response = client.post("/chat", json=dict(client_id=client_id, session_id="s", message="Search CPA?",
+                                                      model="offline"))
+            return response.status_code, json.loads(response.text.splitlines()[0])
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    status, event = first_event(empty, "acme")
+    assert (status, event["type"]) == (404, "error") and "Set FIXTURES_DIR" in event["text"]
+    root = tmp_path / "fixtures"
+    write_client(root, "acme", CASES["fractional"][0])
+    status, event = first_event(root, "acem")
+    assert (status, event["type"]) == (404, "error") and "“acem”" in event["text"]
+    for hostile in ("../acme", "ACME"):  # Traversal, and a case variant on case-sensitive disks, stay refused.
+        status, event = first_event(root, hostile)
+        assert (status, event["type"]) == (403, "refused")

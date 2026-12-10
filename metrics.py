@@ -75,11 +75,9 @@ def validate_rows(dataset, records):
             if grain in grains:
                 raise ValueError("duplicate row at the declared dataset grain")
             grains.add(grain)
-            if dataset == "campaign" and any(
-                not isinstance(row.get(field), str) or not row[field].strip()
-                for field in ("campaign_type", "campaign_name")
-            ):
-                raise ValueError("missing campaign type or name")
+            for field in {"campaign": ("campaign_type", "campaign_name"), "keyword": ("campaign_name",)}.get(dataset, ()):
+                if not isinstance(row.get(field), str) or not row[field].strip():
+                    raise ValueError(f"missing {field}")
             fields = ADS_FIELDS if dataset in ("campaign", "keyword") else GA_FIELDS
             for field in fields:
                 value = row.get(field)
@@ -103,6 +101,7 @@ class Scope:
 class FixtureTools:
     def __init__(self, root):
         self.root = Path(root).resolve()
+        self._cache = {}  # path -> (mtime, size, document, validated): a changed file is read again.
 
     def folder(self, client_id):
         if not re.fullmatch(r"[a-zA-Z0-9_-]+", client_id):
@@ -117,13 +116,27 @@ class FixtureTools:
         path = (folder / (name + ".json")).resolve()
         if path.parent != folder or path.name != name + ".json":
             raise PermissionError("Invalid fixture path.")
+        stat = path.stat()
+        cached = self._cache.get(path)
+        if cached and cached[:2] == (stat.st_mtime_ns, stat.st_size):
+            return cached[2]
         try:
             document = json.loads(path.read_text(encoding="utf-8-sig"))
         except (UnicodeError, json.JSONDecodeError) as error:
             raise FixtureValidationError(f"{name}.json: invalid JSON or text encoding.") from error
         if not isinstance(document, dict):
             raise FixtureValidationError(f"{name}.json: expected a JSON object.")
+        self._cache[path] = (stat.st_mtime_ns, stat.st_size, document, set())
         return document
+
+    def validated(self, dataset, document):
+        """Validate a document's rows once per load; later queries reuse the result."""
+        entry = next((item for item in self._cache.values() if item[2] is document), None)
+        if entry and dataset in entry[3]:
+            return
+        validate_rows(dataset, document.get("rows"))
+        if entry:
+            entry[3].add(dataset)
 
     def bind(self, client_id):
         metadata = self.read(client_id, "meta")
@@ -154,7 +167,7 @@ class FixtureTools:
         for field in ("currency", "timezone"):
             if document.get(field) != getattr(scope, field):
                 raise FixtureValidationError(f"{FILES[dataset]}.json: {field} differs from meta.json.")
-        validate_rows(dataset, document.get("rows"))
+        self.validated(dataset, document)
         rows = []
         for row in document["rows"]:
             day = row.get("date")

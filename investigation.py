@@ -509,7 +509,7 @@ def analysis_line(run, key):
         if len(result) > 10:
             shown += f" | {len(result) - 10} more rows in the cited evidence"
     question = (query["question"] or "Analysis").rstrip(".?") + "."
-    return (f"**Custom analysis — sandboxed code** · {question} "
+    return (f"**Custom analysis (sandboxed code)** · {question} "
             f"Result: {shown}. Inputs: {'; '.join(inputs) or 'no rows selected'}. "
             f"Executed code, filters and row IDs are in the cited evidence; display rounds to 4 decimals. {cite(key)}")
 

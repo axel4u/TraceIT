@@ -89,7 +89,7 @@ def test_unanticipated_question_runs_in_sandbox_with_traceable_output(tmp_path):
         assert row["impressions"] == impressions
         assert row["rank_lost_share"] == pytest.approx(share, abs=1e-12)
     key = analysis["source"]
-    assert "**Custom analysis — sandboxed code**" in final["text"] and f"[{key}]" in final["text"]
+    assert "**Custom analysis (sandboxed code)**" in final["text"] and f"[{key}]" in final["text"]
     assert final["summary"]["focus"].startswith("**Custom analysis")
     evidence = client.get(f"/sessions/analysis/evidence/{key}?client_id=acme").json()
     assert evidence["query"]["code"] == IMPRESSION_SHARE

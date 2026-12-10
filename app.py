@@ -390,7 +390,18 @@ def create_app(root=None, database=None, planner_factory=Planner):
                                      status_code=422,media_type="application/x-ndjson")
         try:
             scope,revision,previous=store.begin(request,tools)
-        except (PermissionError,FileNotFoundError):
+        except FileNotFoundError:
+            clients=[p.name for p in tools.root.iterdir() if (p/"meta.json").is_file()] if tools.root.is_dir() else []
+            if any(name.lower()==request.client_id.lower() for name in clients):
+                return StreamingResponse(iter([packet("refused",text=REFUSAL)]),  # Same name, other case.
+                                         status_code=403,media_type="application/x-ndjson")
+            text=(f"No fixture data for client ID “{request.client_id}”. Check the spelling of the client ID."
+                  if clients else
+                  "No fixtures found. Set FIXTURES_DIR to the folder that contains the client folders, "
+                  "then restart TraceIT.")
+            return StreamingResponse(iter([packet("error",text=text)]),
+                                     status_code=404,media_type="application/x-ndjson")
+        except PermissionError:
             return StreamingResponse(iter([packet("refused",text=REFUSAL)]),
                                      status_code=403,media_type="application/x-ndjson")
         except FixtureValidationError as error:

@@ -265,7 +265,9 @@ def execute(code, data, periods, currency, timezone, *, static_check=True, requi
     env = {"PYTHONHASHSEED": "0", "PYTHONIOENCODING": "utf-8"}
     if os.name == "nt":
         env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT", r"C:\Windows")
-    command = [sys.executable, "-S", "-s", "-P", "-c", CHILD]
+    # In a Windows venv, sys.executable is a launcher that starts the real interpreter as a child
+    # process, which the job object forbids. The child needs only the standard library, so run the base one.
+    command = [getattr(sys, "_base_executable", None) or sys.executable, "-S", "-s", "-P", "-c", CHILD]
     with tempfile.TemporaryDirectory(prefix="analysis-") as workdir:
         options = dict(stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                        cwd=workdir, env=env)
