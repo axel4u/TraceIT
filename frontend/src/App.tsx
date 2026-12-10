@@ -210,8 +210,18 @@ export function App() {
                 <Button variant="outline" id="draft">Draft report</Button>
                 <Button variant="outline" id="toggle-inspector" aria-controls="sidebar" aria-expanded="false">Evidence</Button>
                 <a id="download" className="download hidden">Download draft</a>
+                <a id="reproduce" className="download hidden" title="A Python script that recomputes this answer's CPA figures from the cited rows, with no TraceIT or AI">Reproduce figures</a>
               </div>
             </header>
+            <form className="report-review hidden" id="report-review" aria-label="Report review">
+              <p id="review-state" role="status">Review status: Pending approval</p>
+              <div className="review-fields">
+                <label>Reviewer <Input id="reviewer" autoComplete="name" maxLength={80} required /></label>
+                <label>Note <Input id="review-note" maxLength={1000} placeholder="Optional for approval" /></label>
+                <Button type="submit" id="approve" className="primary" value="approved">Approve report</Button>
+                <Button type="submit" variant="outline" id="request-changes" value="changes_requested">Request changes</Button>
+              </div>
+            </form>
             <div id="messages" className="messages" role="log" aria-live="off" aria-label="Chat messages" />
           </section>
           <Composer />

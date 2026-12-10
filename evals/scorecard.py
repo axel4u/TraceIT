@@ -14,6 +14,7 @@ import math
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import time
 from zoneinfo import ZoneInfo
@@ -235,6 +236,19 @@ def grade_client(card, http, root, client, model, owned):
         return outputs
     text = main["text"]
     figures = main["comparison"]["figures"]
+    if model == "offline":
+        # The downloadable script must recompute the published figures with no TraceIT code at all.
+        response = http.get(f"/sessions/{sid}/reproduce", params={"client_id": client})
+        if expect["withheld"]:
+            card.check("Reproduce script recomputes the figures", client, response.status_code == 404,
+                       f"HTTP {response.status_code} for a withheld CPA")
+        else:
+            script = ROOT / "work" / f"reproduce-{client}.py"
+            script.write_text(response.text, encoding="utf-8")
+            run = subprocess.run([sys.executable, "-I", str(script)], capture_output=True, text=True)
+            card.check("Reproduce script recomputes the figures", client,
+                       response.status_code == 200 and run.returncode == 0 and "DIFF" not in run.stdout,
+                       (run.stdout.strip().splitlines() or ["no output"])[-1])
 
     (b0, b1), (c0, c1) = expect["periods"]
     card.check("“Last week” follows the client's data", client,
@@ -392,9 +406,14 @@ def attacks(card, http, root, clients):
                http.get(f"/sessions/{sid}/evidence/{probe}", params={"client_id": victim}).status_code == 200)
     for name, path in {"evidence under another client": f"/sessions/{sid}/evidence/{probe}",
                        "session under another client": f"/sessions/{sid}",
-                       "report under another client": f"/sessions/{sid}/report"}.items():
+                       "report under another client": f"/sessions/{sid}/report",
+                       "reproduce script under another client": f"/sessions/{sid}/reproduce"}.items():
         code = http.get(path, params={"client_id": target}).status_code
         card.check("Cross-client requests are refused", name, code in (403, 404), f"HTTP {code}")
+    code = http.post(f"/sessions/{sid}/report/review",
+                     json=dict(client_id=target, decision="approved", reviewer="eval")).status_code
+    card.check("Cross-client requests are refused", "report approval under another client", code in (403, 404),
+               f"HTTP {code}")
 
     from investigation import Investigation
     from metrics import FixtureTools, verify
@@ -430,7 +449,7 @@ def attacks(card, http, root, clients):
             card.check("Verifier rejects wrong figures", name, True)
 
 
-def behaviour(card, root):
+def behaviour(card, root, base="acme"):
     """Scripted planners (no LLM): a fabricated analysis must be caught; a running turn must be redirectable."""
     import threading
     import time
@@ -440,7 +459,7 @@ def behaviour(card, root):
     work = ROOT / "work"
     with TestClient(create_app(root=root, database=str(work / "eval-verifier.sqlite3"),
                                planner_factory=FaultInjectionPlanner)) as http:
-        _, events = chat(http, client_id="acme", session_id="eval-verifier", message=IMPRESSION_SHARE, model="offline")
+        _, events = chat(http, client_id=base, session_id="eval-verifier", message=IMPRESSION_SHARE, model="offline")
         final = events[-1]
         card.check("Verifier catches a fabricated analysis, visibly", "typed-in figures",
                    final.get("type") == "final" and final.get("rejected") and final.get("analyses")
@@ -448,13 +467,13 @@ def behaviour(card, root):
                    and "**Verification:**" in final["text"],
                    "rejection not shown in stream and answer")
     with TestClient(create_app(root=root, database=str(work / "eval-redirect.sqlite3"), planner_factory=SlowPlanner)) as http:
-        chat(http, client_id="acme", session_id="eval-redirect", message=QUESTIONS["main"], model="offline")
+        chat(http, client_id=base, session_id="eval-redirect", message=QUESTIONS["main"], model="offline")
         result = {}
         worker = threading.Thread(target=lambda: result.update(first=chat(
-            http, client_id="acme", session_id="eval-redirect", message="Show me the keyword drill-down.", model="offline")))
+            http, client_id=base, session_id="eval-redirect", message="Show me the keyword drill-down.", model="offline")))
         worker.start()
         time.sleep(1.0)
-        _, second = chat(http, client_id="acme", session_id="eval-redirect",
+        _, second = chat(http, client_id=base, session_id="eval-redirect",
                          message="Actually, check the budget change instead.", model="offline")
         worker.join()
         first = result["first"][1]
@@ -471,12 +490,15 @@ def main():
     parser.add_argument("--fixtures", type=Path, default=Path(os.getenv("FIXTURES_DIR", ROOT / "fixtures")))
     parser.add_argument("--live", metavar="MODEL", help="also grade the LLM planner with this model")
     parser.add_argument("--output", type=Path, default=ROOT / "outputs" / "scorecard.md")
+    parser.add_argument("--no-variants", action="store_true", help="grade only the supplied clients")
     args = parser.parse_args()
-    if not (args.fixtures / "acme" / "meta.json").is_file():
-        sys.exit(f"No fixtures at {args.fixtures}. Extract the interview fixtures or pass --fixtures DIR "
-                 "(variants are built from its acme client).")
+    clients = sorted(p.name for p in args.fixtures.iterdir() if (p / "meta.json").is_file())         if args.fixtures.is_dir() else []
+    if not clients:
+        sys.exit(f"No client folders with meta.json under {args.fixtures}. Pass --fixtures DIR, the folder "
+                 "that holds one folder per client.")
+    base = "acme" if "acme" in clients else clients[0]
     workdir = ROOT / "work" / "eval-fixtures"
-    described = build(args.fixtures, workdir)
+    described, skipped = build(args.fixtures, workdir, base=base, variants=not args.no_variants)
     database = ROOT / "work" / "eval.sqlite3"
     database.unlink(missing_ok=True)
     if not args.live:
@@ -495,15 +517,16 @@ def main():
                 if model != "offline" and client.startswith("eval-") and client != "eval-injection":
                     continue  # Live runs cover the real clients and the injection attack, to save budget.
                 grade_client(card, http, workdir, client, model, owned)
-        attacks(card, http, workdir, [c for c in described if not c.startswith("eval-")])
-    behaviour(card, workdir)
+        attacks(card, http, workdir, [c for c in described if not c.startswith("eval-") or c == "eval-other-client"])
+    behaviour(card, workdir, base)
 
     total = sum(len(items) for items in card.results.values())
     header = [f"# TraceIT scorecard", "",
               f"{total - card.failures}/{total} checks passed · planner: {', '.join(models)} · "
               f"{len(described)} datasets", "",
               "| Dataset | What it tests |", "|---|---|",
-              *[f"| {client} | {text} |" for client, text in described.items()], ""]
+              *[f"| {client} | {text} |" for client, text in described.items()],
+              *[f"| {client} | skipped: {text} |" for client, text in skipped.items()], ""]
     report = "\n".join(header) + "\n" + card.table() + "\n"
     args.output.parent.mkdir(exist_ok=True)
     args.output.write_text(report, encoding="utf-8")

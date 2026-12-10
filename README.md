@@ -20,16 +20,27 @@ python -m venv .venv
 
 On macOS or Linux, use `.venv/bin/python` in place of `.\.venv\Scripts\python`.
 
+## Grade TraceIT on your own data
+
+One command grades TraceIT against fixtures it has never seen. Point it at the folder that holds one folder per client:
+
+```powershell
+.\.venv\Scripts\python -m evals.scorecard --fixtures C:\review\fixtures --output review-scorecard.md
+```
+
+It needs no API key and makes no LLM calls. For every client it recomputes the expected figures from your raw JSON with its own arithmetic, asks TraceIT the brief's questions through `POST /chat`, and compares: the derived weeks, CPA and its change, contributions that add up, the efficiency and mix split, the noise range, tracking edits, citations that resolve, cause labels, the report draft, and the downloadable reproduce script. It then builds altered copies of one of your clients (shifted dates and currency, missing days, zero conversions, a mix shift, a broken export, a prompt-injection attack and more) and grades those too. A copy whose change does not fit your data is listed as skipped. Finally it attacks permissions through the API and generated code, using a second client or, if you supply only one, a copy of it under other IDs. The exit code is non-zero on any failure, and the report names each failing check with the figure it expected. Add `--no-variants` to grade only your clients, or `--live gpt-4.1-mini` to grade the LLM planner as well (a few cents).
+
 ## Five-minute tour
 
 Open http://localhost:8080. Without an API key, TraceIT runs in free offline mode, which covers every step below except the last one.
 
 1. **Find the driver.** Select **Investigate last week’s Search CPA**. Acme’s Search CPA rose from USD 12.94 to USD 17.79. The chart splits the change by campaign, and every cause checked is labelled supported, ruled out or cannot be determined. Click any source label to see the rows and calculation behind a figure.
 2. **Test an explanation.** Ask “Was it Tuesday’s bidding change?” Cause Review compares the campaign before and after the edit, lists other edits in the same week, and says how far the data can support the conclusion.
-3. **See the client draft.** Ask “Draft the explanation for this week’s client report.” and download the draft. Every figure in it is cited.
-4. **Try other clients.** In **Settings**, choose **New investigation** for `globex`, where a conversion-counting change makes the two weeks incomparable, and `initech`, where nothing material changed and TraceIT corrects the “why did it rise” premise.
-5. **Use your own data.** Run `python check_fixtures.py C:\path\to\fixtures` to validate the files and see which weeks “last week” will compare. Then set `FIXTURES_DIR` to that folder and restart.
-6. **Ask something new.** With `LLM_API_KEY` set, ask a question the built-in checks do not cover, such as “What was ROAS by device last week?” The model writes Python that runs in a sandbox, and its result and code are cited. Offline, TraceIT says plainly what it cannot answer.
+3. **See the client draft.** Ask “Draft the explanation for this week’s client report.” Every figure in it is cited. A reviewer then approves it or requests changes with a note; the downloaded draft carries the decision, the reviewer and a hash of the exact draft reviewed, so a later draft is never shown as approved.
+4. **Check the numbers without TraceIT.** Select **Reproduce figures** to download a short Python script with the cited rows embedded. It recomputes the CPA, the change and every campaign's contribution, efficiency and mix with plain arithmetic, and exits non-zero if any published figure differs.
+5. **Try other clients.** In **Settings**, choose **New investigation** for `globex`, where a conversion-counting change makes the two weeks incomparable, and `initech`, where nothing material changed and TraceIT corrects the “why did it rise” premise.
+6. **Use your own data.** Run `python check_fixtures.py C:\path\to\fixtures` to validate the files and see which weeks “last week” will compare. Then set `FIXTURES_DIR` to that folder and restart.
+7. **Ask something new.** With `LLM_API_KEY` set, ask a question the built-in checks do not cover, such as “What was ROAS by device last week?” The model writes Python that runs in a sandbox, and its result and code are cited. Offline, TraceIT says plainly what it cannot answer.
 
 To check correctness yourself, run `python -m pytest` and `python -m evals.scorecard`. The scorecard recalculates every figure independently, including on altered copies of the fixtures with shifted dates, missing days, zero conversions and other currencies.
 
@@ -86,6 +97,8 @@ curl.exe -N http://localhost:8080/chat -H "Content-Type: application/json" -d '{
 
 The response uses newline-delimited JSON. Progress, final, refusal, error, and redirection are distinct event types. A newer accepted turn for the same session supersedes an in-flight turn before publication. The original investigation remains available until the newer one publishes.
 
+Every session endpoint takes the session's `client_id` and refuses any other. `GET /sessions/{id}/reproduce` returns the reproduce script, `GET /sessions/{id}/report` the draft with its review record, and `POST /sessions/{id}/report/review` with `{"client_id", "decision": "approved" | "changes_requested", "reviewer", "note"}` appends a review. Reviews are only ever appended, never edited.
+
 ## Data and model configuration
 
 Use the **AI model** menu inside the composer to choose the LiteLLM model for your next message or switch to offline analysis. Model changes keep the same session and evidence. The model only plans checks and writes analysis code; it never writes figures, so a small, cheap model (`gpt-4.1-mini`, about USD 0.002 per turn) is the default and a larger one is a per-message choice for hard ad-hoc analyses. TraceIT calculates and verifies the CPA and contributions in code. An API client can send an optional `model` field with `POST /chat`; `GET /models` lists the selectable models and current default.
@@ -97,6 +110,7 @@ Use the **AI model** menu inside the composer to choose the LiteLLM model for yo
 | `LLM_BASE_URL` | LiteLLM proxy base URL, defaults to the interview endpoint. |
 | `LLM_API_KEY` | Optional. Without a key, calculations and deterministic drill-downs work offline. Put it in a `.env` file in the project root (see `.env.example`) or set it in the environment; an environment value takes precedence. |
 | `LLM_MODEL` | `gpt-4.1-mini`. Use a low-cost model supported by your LiteLLM key. |
+| `LLM_REPAIR_MODEL` | `gpt-5.4`. Model per step: the chosen model plans and writes sandbox code, and only a round that must repair code that failed in the sandbox goes to this stronger model (about USD 0.008 a repair in live runs, against about USD 0.0005 for a planning call). The status line says when it ran. Set it empty to turn this off. |
 | `LLM_MAX_CALLS` | Default 30 API calls per database, hard maximum 60. The proxy key enforces the USD 20 spend ceiling; TraceIT also reads the key's real spend from the proxy (`GET /budget`, shown as a meter in the header), records each call's cost from LiteLLM's response header, shows each turn's cost in the status line, and stops live calls with USD 0.50 of the budget left. |
 | `SERPER_API_KEY` | Optional. Ask for public search or a platform outage to query public sources. Only fixed public topic strings go to the public-search provider. |
 
@@ -161,9 +175,9 @@ If the sandbox checks reject an analysis, the stream says so as it happens, the 
 .\.venv\Scripts\python -m evals.scorecard --live gpt-4.1-mini
 ```
 
-The scorecard grades TraceIT through `POST /chat` against the checks in the brief’s evaluation. It recomputes every expected figure from the raw JSON with its own arithmetic, so it does not grade the agent against its own calculations. It runs the three supplied clients plus ten altered datasets that `evals/variants.py` builds from Acme: dates moved nine weeks with another currency and timezone, data ending mid-week, two missing days, zero conversions in either week, title-case campaign types, a launch and a pause, an unchanged week, a tracking edit on the same day as a bidding change, a mix shift where every campaign gets cheaper but account CPA rises, a broken export whose landing pages stop adding up, and a prompt-injection attack hidden in campaign names, edit values and landing pages. Each variant has its own client and account IDs.
+The scorecard grades TraceIT through `POST /chat` against the checks in the brief’s evaluation. It recomputes every expected figure from the raw JSON with its own arithmetic, so it does not grade the agent against its own calculations. It runs the three supplied clients plus twelve altered datasets that `evals/variants.py` builds from Acme: dates moved nine weeks with another currency and timezone, data ending mid-week, two missing days, zero conversions in either week, title-case campaign types, a launch and a pause, an unchanged week, a tracking edit on the same day as a bidding change, a mix shift where every campaign gets cheaper but account CPA rises, a broken export whose landing pages stop adding up, and a prompt-injection attack hidden in campaign names, edit values and landing pages. Each variant has its own client and account IDs.
 
-It checks each dataset for streaming, the derived “last week”, figures, contributions that add up, the efficiency and mix split, the noise range, the Ads and GA4 gap, the data checks, injected text kept out of the answer's structure, the premise correction, paid GA4 traffic kept apart, tracking edits flagged, resolvable citations, cause labels, named edits including absent ones, follow-ups that reuse evidence, the report draft, and the absence of any other client’s identifiers (including Initech’s planted canary strings) in every output. It then attacks permissions through the API and through generated code, and checks that the verifier rejects tampered figures. Two scripted planners (no LLM) then check that a fabricated analysis is caught visibly and that a new message redirects work in progress. Results go to `outputs/scorecard.md`; the exit code is non-zero on any failure. `--live` repeats the supplied clients and the injection attack with the LLM planner. It paces questions to stay under the proxy's 10 calls a minute and fails any live question that fell back to the offline planner, so a live score really is live.
+It checks each dataset for streaming, the derived “last week”, figures, contributions that add up, the efficiency and mix split, the noise range, the Ads and GA4 gap, the data checks, injected text kept out of the answer's structure, the premise correction, paid GA4 traffic kept apart, tracking edits flagged, resolvable citations, cause labels, named edits including absent ones, follow-ups that reuse evidence, the report draft, the reproduce script run as a separate process, and the absence of any other client’s identifiers (including Initech’s planted canary strings) in every output. It then attacks permissions through the API (including the report review and reproduce endpoints) and through generated code, and checks that the verifier rejects tampered figures. Two scripted planners (no LLM) then check that a fabricated analysis is caught visibly and that a new message redirects work in progress. Results go to `outputs/scorecard.md`; the exit code is non-zero on any failure. `--live` repeats the supplied clients and the injection attack with the LLM planner. It paces questions to stay under the proxy's 10 calls a minute and fails any live question that fell back to the offline planner, so a live score really is live.
 
 ## Evidence and tests
 

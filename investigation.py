@@ -29,6 +29,7 @@ MODEL_CHOICES = (
     ("gemini-3.1-pro-preview", "Gemini 3.1 Pro Preview"),
 )
 DEFAULT_MODEL = "gpt-4.1-mini"
+REPAIR_MODEL = "gpt-5.4"  # Used only to repair sandbox code that failed; set LLM_REPAIR_MODEL="" to turn off.
 METHOD = ("(campaign spend change − baseline account CPA × campaign conversion change)"
           " / current account Search conversions. CPA = SUM(cost) / SUM(conversions). Each contribution splits"
           " exactly into efficiency (current cost − current conversions × the campaign's baseline CPA) / current"
@@ -379,9 +380,11 @@ class Planner:
         self.key = os.getenv("LLM_API_KEY")
         self.model = os.getenv("LLM_MODEL",DEFAULT_MODEL)
         self.endpoint = os.getenv("LLM_BASE_URL","https://litellm.internal.getspike.co/")
+        self.repair_model = os.getenv("LLM_REPAIR_MODEL", REPAIR_MODEL)
 
     async def steps(self, message, context, run_tool, active):
         costs = context.pop("costs", [])
+        steps_used = context.pop("steps", [])
         model = context.get("model", self.model)
         if not self.key or model == "offline":
             for name in OPS:
@@ -418,6 +421,9 @@ class Planner:
             # Three planning rounds, plus one repair round if the last one ended with a sandbox error.
             while rounds < 3 or (rounds == 3 and repair_pending):
                 rounds += 1
+                # Model per step: the chosen (usually cheap) model plans and writes code; only a round that
+                # must repair failed sandbox code goes to the stronger repair model. Most turns never pay for it.
+                step_model = self.repair_model if repair_pending and self.repair_model not in ("", model) else model
                 repair_pending = False
                 if not active() or not self.reserve():
                     return used_model
@@ -426,13 +432,15 @@ class Planner:
                     return used_model  # Budget guard: keep the last of the key's budget unspent.
                 try:
                     raw = await llm.chat.completions.with_raw_response.create(
-                        model=model, messages=messages, tools=schema, max_completion_tokens=1200)
+                        model=step_model, messages=messages, tools=schema, max_completion_tokens=1200)
                     completion = raw.parse()
                     try:
                         cost = float(raw.headers.get("x-litellm-response-cost") or 0)
                     except ValueError:
                         cost = 0.0
                     costs.append(cost)
+                    steps_used.append(dict(model=step_model, purpose="repair" if step_model != model else "plan",
+                                           cost=round(cost, 6)))
                     note_spend(cost)
                 except RateLimitError:
                     self.reserve(backoff=True)

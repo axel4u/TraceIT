@@ -261,3 +261,49 @@ def test_persistent_quota(tmp_path,monkeypatch):
     monkeypatch.setenv("LLM_MAX_CALLS","1")
     small=Store(tmp_path/"small.db")
     assert small.reserve() and not small.reserve()
+
+
+@requires_interview_data
+def test_reproduce_script_recomputes_the_answer_without_traceit(tmp_path):
+    import subprocess, sys
+    client=TestClient(service(tmp_path))
+    post(client,"Why did Search cost per conversion rise last week?",session_id="repro")
+    assert client.get("/sessions/repro/reproduce",params=dict(client_id="globex")).status_code==403
+    response=client.get("/sessions/repro/reproduce",params=dict(client_id="acme"))
+    assert response.status_code==200 and "attachment" in response.headers["content-disposition"]
+    script=tmp_path/"reproduce.py"
+    script.write_text(response.text,encoding="utf-8")
+    run=subprocess.run([sys.executable,"-I",str(script)],capture_output=True,text=True,cwd=tmp_path)
+    assert run.returncode==0, run.stdout
+    assert "DIFF" not in run.stdout and "13/13 figures reproduced from 84 rows" in run.stdout
+    # A tampered published figure is caught.
+    script.write_text(response.text.replace("\n\n\ndef totals","\nPUBLISHED['delta'] += 1\n\n\ndef totals",1),
+                      encoding="utf-8")
+    tampered=subprocess.run([sys.executable,"-I",str(script)],capture_output=True,text=True,cwd=tmp_path)
+    assert tampered.returncode==1 and "DIFF Change in CPA" in tampered.stdout
+
+
+@requires_interview_data
+def test_report_review_is_recorded_against_the_exact_draft(tmp_path):
+    client=TestClient(service(tmp_path))
+    review=lambda **body:client.post("/sessions/rev/report/review",json=dict(client_id="acme",**body))
+    post(client,"Why did Search cost per conversion rise last week?",session_id="rev")
+    assert review(decision="approved",reviewer="Dana").status_code==404  # No draft yet.
+    post(client,"Draft the explanation for this week's client report.",session_id="rev")
+    report=lambda:client.get("/sessions/rev/report",params=dict(client_id="acme")).text
+    assert "Review status: Pending approval" in report()
+    assert client.post("/sessions/rev/report/review",json=dict(client_id="globex",decision="approved",
+                                                              reviewer="Mallory")).status_code==403
+    assert review(decision="shipped",reviewer="Dana").status_code==422
+    assert review(decision="changes_requested",reviewer="Dana",note="Name the device split.").status_code==200
+    assert "Review status: Changes requested by Dana" in report() and "Name the device split." in report()
+    record=review(decision="approved",reviewer="  Dana   Lee ").json()["review"]
+    assert record["reviewer"]=="Dana Lee" and len(record["report_sha256"])==64
+    text=report()
+    assert "Review status: Approved by Dana Lee" in text and "## Review record" in text
+    assert text.count(record["report_sha256"][:12])==2  # Both reviews name the same draft.
+    assert client.get("/sessions/rev",params=dict(client_id="acme")).json()["report_review"]["decision"]=="approved"
+    # A new draft is a different document: it goes back to pending, and the old approval is kept as history.
+    post(client,"Draft the client report again with the device split.",session_id="rev")
+    text=report()
+    assert "Review status: Pending approval" in text and "(an earlier draft)" in text

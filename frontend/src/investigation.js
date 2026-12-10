@@ -721,6 +721,11 @@ export function connectInvestigation() {
     if (final.report_saved) {
       $('download').classList.remove('hidden');
       $('download').href=path(scope,'/report');
+      showReportReview(null);
+    }
+    if (final.comparison?.figures?.delta !== null && final.comparison?.figures?.delta !== undefined) {
+      $('reproduce').classList.remove('hidden');
+      $('reproduce').href=path(scope,'/reproduce');
     }
     suggestEdit(final.timeline,scope);
     $('timeline-empty').classList.toggle('hidden',Boolean(final.timeline.length));
@@ -851,7 +856,9 @@ export function connectInvestigation() {
             const cost = result.llm_cost !== null && result.llm_cost !== undefined
               ? ' · '+result.llm_calls+' LLM call'+(result.llm_calls===1 ? '' : 's')+', $'+result.llm_cost.toFixed(4) : '';
             refreshBudget();
-            $('status').textContent = modelLabel ? 'Investigation saved · '+modelLabel+cost
+            const repair = (result.llm_steps || []).find(step => step.purpose === 'repair');
+            const repairNote = repair ? ' · code repaired by '+(modelNames.get(repair.model) || repair.model) : '';
+            $('status').textContent = modelLabel ? 'Investigation saved · '+modelLabel+cost+repairNote
               : model === 'offline' ? 'Investigation saved · Offline analysis'
               : liveModels ? 'Investigation saved · Live planner unavailable' : 'Investigation saved.';
           } else if (result.type==='reply') {
@@ -901,6 +908,8 @@ export function connectInvestigation() {
     delete $('evidence').dataset.selected;
     $('evidence').replaceChildren(make('p','Select a citation in chat or Cause Review to inspect its calculation and source records.','empty'));
     $('download').classList.add('hidden');
+    $('reproduce').classList.add('hidden');
+    $('report-review').classList.add('hidden');
     $('status').textContent='';
     setBusy(false);
     inflight = null;
@@ -921,9 +930,36 @@ export function connectInvestigation() {
           display(final,scope,false);
         } else message(row.content,'user',scope);
       }
+      if (data.report) showReportReview(data.report_review);
       if (data.messages.length) jump($('messages').lastElementChild,'end');
     } catch (error) { if (latest===revision) $('status').textContent=error.message; }
   }
+  // Report review: a named person approves or sends back the exact draft; the server keeps the record.
+  function showReportReview(review) {
+    const form = $('report-review');
+    form.classList.remove('hidden');
+    form.dataset.state = review ? review.decision : 'pending';
+    $('review-state').textContent = !review ? 'Review status: Pending approval. Nothing goes to the client until a reviewer approves this draft.'
+      : review.decision === 'approved' ? 'Approved by '+review.reviewer+', '+review.at+'. The downloaded draft carries this record.'
+      : 'Changes requested by '+review.reviewer+', '+review.at+(review.note ? ': '+review.note.replace(/[.!?]+$/,'') : '')+'. Ask for a new draft when ready.';
+  }
+  $('report-review').addEventListener('submit',async event => {
+    event.preventDefault();
+    const decision = event.submitter?.value;
+    const scope = scopeOf();
+    if (!decision || !scope) return;
+    if (decision === 'changes_requested' && !$('review-note').value.trim()) {
+      $('review-state').textContent = 'Say what should change in the note, then request changes.';
+      $('review-note').focus();
+      return;
+    }
+    const response = await fetch('/sessions/'+encodeURIComponent(scope.session_id)+'/report/review',{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({client_id:scope.client_id,decision,reviewer:$('reviewer').value,note:$('review-note').value})});
+    if (!response.ok) { $('review-state').textContent = 'The review was not saved. Try again.'; return; }
+    $('review-note').value = '';
+    showReportReview((await response.json()).review);
+  });
   $('compose').addEventListener('submit',event => {
     event.preventDefault();
     if ($('send').disabled) return;

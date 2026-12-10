@@ -1,8 +1,9 @@
 from contextlib import contextmanager
 from dataclasses import asdict
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -34,6 +35,7 @@ def load_env_file(path=Path(__file__).with_name(".env")):
 
 load_env_file()
 
+import reproduce
 from investigation import (BUDGET_RESERVE, DEFAULT_MODEL, MODEL_CHOICES, Investigation, Planner, brief_answer,
                            budget_status, is_measurement_edit, public_context, render)
 from metrics import FixtureTools, FixtureValidationError, Scope, event_day
@@ -51,6 +53,13 @@ class Chat(BaseModel):
     model: str | None = Field(default=None,max_length=100)
 
 
+class ReportReview(BaseModel):
+    client_id: str = Field(max_length=100)
+    decision: str = Field(pattern="^(approved|changes_requested)$")
+    reviewer: str = Field(min_length=1, max_length=80)
+    note: str = Field(default="", max_length=1000)
+
+
 class Store:
     def __init__(self,path):
         self.path = Path(path)
@@ -65,6 +74,9 @@ class Store:
                     role TEXT NOT NULL, content TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS llm_calls (at REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS llm_backoff (until_at REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS report_reviews (
+                    id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, at TEXT NOT NULL, decision TEXT NOT NULL,
+                    reviewer TEXT NOT NULL, note TEXT NOT NULL, report_sha256 TEXT NOT NULL);
             """)
 
     @contextmanager
@@ -163,6 +175,51 @@ class Store:
             messages=db.execute("SELECT role,content,revision FROM messages WHERE session_id=? ORDER BY id",(sid,))
             return dict(snapshot=json.loads(session["snapshot"]), scope=json.loads(session["scope"]),
                         report=session["report"], messages=[dict(message) for message in messages])
+
+    def review_report(self,sid,review):
+        """Append a review. The record keeps the hash of the exact draft reviewed, so a later draft is
+        never shown as approved and the history cannot be rewritten through the API."""
+        report=self.get(sid,review.client_id)["report"]
+        if not report:
+            raise HTTPException(404,"No saved report.")
+        record=dict(at=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),decision=review.decision,
+                    reviewer=" ".join(review.reviewer.split()),note=" ".join(review.note.split()),
+                    report_sha256=hashlib.sha256(report.encode()).hexdigest())
+        with self.connect() as db:
+            db.execute("INSERT INTO report_reviews VALUES (NULL,:sid,:at,:decision,:reviewer,:note,:report_sha256)",
+                       dict(record,sid=sid))
+        return record
+
+    def reviews(self,sid):
+        with self.connect() as db:
+            rows=db.execute("SELECT at,decision,reviewer,note,report_sha256 FROM report_reviews "
+                            "WHERE session_id=? ORDER BY id",(sid,))
+            return [dict(row) for row in rows]
+
+
+def review_state(report,reviews):
+    """The latest review of this exact draft, if any."""
+    digest=hashlib.sha256(report.encode()).hexdigest() if report else None
+    current=[item for item in reviews if item["report_sha256"]==digest]
+    return current[-1] if current else None
+
+
+def reviewed_report(report,reviews):
+    latest=review_state(report,reviews)
+    if latest:
+        status=(f"Approved by {latest['reviewer']}, {latest['at']}" if latest["decision"]=="approved" else
+                f"Changes requested by {latest['reviewer']}, {latest['at']}"
+                +(f": {latest['note']}" if latest["note"] else ""))
+        report=report.replace("Review status: Pending approval","Review status: "+status,1)
+    if reviews:
+        lines=["## Review record","Each entry names the draft it reviewed by its SHA-256 hash."]
+        for item in reviews:
+            words="approved" if item["decision"]=="approved" else "requested changes"
+            lines.append(f"- {item['at']} · {item['reviewer']} {words}"
+                         +(f": {item['note']}" if item["note"] else "")+f" · draft {item['report_sha256'][:12]}"
+                         +("" if latest and item["report_sha256"]==latest["report_sha256"] else " (an earlier draft)"))
+        report=report.rstrip("\n")+"\n\n"+"\n\n".join(lines)+"\n"
+    return report
 
 
 STOPPED="Stopped. Nothing from this run was saved."
@@ -389,7 +446,9 @@ def create_app(root=None, database=None, planner_factory=Planner):
         data=store.get(session_id,client_id)
         snapshot=data["snapshot"]
         return dict(scope=data["scope"],messages=data["messages"],report=bool(data["report"]),
-                    reviews=snapshot.get("reviews",{}))
+                    reviews=snapshot.get("reviews",{}),
+                    report_review=review_state(data["report"],store.reviews(session_id)),
+                    reproducible=bool(reproduce.script(snapshot,data["scope"]["client_id"])))
 
     @app.get("/sessions/{session_id}/evidence/{key}")
     def source(session_id: str,key: str,client_id: str):
@@ -404,8 +463,23 @@ def create_app(root=None, database=None, planner_factory=Planner):
         value=store.get(session_id,client_id)["report"]
         if not value:
             raise HTTPException(404,"No saved report.")
+        value=reviewed_report(value,store.reviews(session_id))
         return PlainTextResponse(value,media_type="text/markdown",
                                  headers={"Content-Disposition":'attachment; filename="client-report.md"'})
+
+    @app.post("/sessions/{session_id}/report/review")
+    def review_report(session_id: str,review: ReportReview):
+        record=store.review_report(session_id,review)
+        return dict(review=record)
+
+    @app.get("/sessions/{session_id}/reproduce")
+    def reproduce_figures(session_id: str,client_id: str):
+        data=store.get(session_id,client_id)
+        text=reproduce.script(data["snapshot"],client_id)
+        if not text:
+            raise HTTPException(404,"This investigation has no CPA change to reproduce.")
+        return PlainTextResponse(text,media_type="text/x-python",
+                                 headers={"Content-Disposition":'attachment; filename="reproduce.py"'})
 
     @app.post("/chat")
     async def chat(request: Chat):
@@ -510,13 +584,14 @@ def create_app(root=None, database=None, planner_factory=Planner):
                     await run_tool("device")
                 used_model = None
                 costs = []
+                steps = []
                 if active():
                     used_model = await planner.steps(request.message,{"periods":run.periods,
                                         "model":model,
                                         "prior_context":bool(previous),
                                         "existing_evidence":list(previous.get("evidence",{})),
                                         "selected_edit":edit["change_type"] if edit else None,
-                                        "costs":costs},
+                                        "costs":costs,"steps":steps},
                                         run_tool,active)
                 public=await public_context(lower) if active() and any(
                     term in lower for term in ("public search","web search","outage")) else None
@@ -542,7 +617,7 @@ def create_app(root=None, database=None, planner_factory=Planner):
                            causes=run.causes,rejected=rejected,
                            activity=run.activity,report_saved=bool(saved),public=public,
                            model=model,model_used=used_model,
-                           llm_cost=round(sum(costs),6) if costs else None,llm_calls=len(costs),
+                           llm_cost=round(sum(costs),6) if costs else None,llm_calls=len(costs),llm_steps=steps,
                            summary=brief_answer(run,review,request.message,answer))
                 if store.publish(request.session_id,revision,run.snapshot(),final,saved):
                     yield packet("final",**final)

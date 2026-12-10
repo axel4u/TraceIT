@@ -219,10 +219,11 @@ def test_planner_repairs_failed_analysis_and_skips_repeat_checks(tmp_path, monke
     script = [("inspect_metrics", {"dataset": "campaign"}), ("inspect_metrics", {"dataset": "campaign"}),
               ("run_analysis", {"question": "Rank-lost share", "code": broken}),
               ("run_analysis", {"question": "Rank-lost share", "code": fixed})]
-    seen_tool_output = []
+    seen_tool_output, models = [], []
 
     async def transport(request):
         body = json.loads(request.content)
+        models.append(body["model"])
         seen_tool_output.extend(m["content"] for m in body["messages"][-1:] if m["role"] == "tool")
         name, args = script[len([m for m in body["messages"] if m["role"] == "assistant"])]
         reply = {"role": "assistant", "tool_calls": [{"id": f"c{len(body['messages'])}", "type": "function",
@@ -241,6 +242,10 @@ def test_planner_repairs_failed_analysis_and_skips_repeat_checks(tmp_path, monke
     assert final["analyses"][0]["code"] == fixed
     assert any("already checked" in text for text in seen_tool_output)
     assert any("TypeError" in text for text in seen_tool_output)
+    # Model per step: only the round after failed code goes to the stronger repair model.
+    assert models == ["gpt-4.1-mini", "gpt-4.1-mini", "gpt-4.1-mini", "gpt-5.4"]
+    assert [step["purpose"] for step in final["llm_steps"]] == ["plan", "plan", "plan", "repair"]
+    assert final["model_used"] == "gpt-4.1-mini"
 
 
 FABRICATED = {
