@@ -518,6 +518,15 @@ def main():
                     continue  # Live runs cover the real clients and the injection attack, to save budget.
                 grade_client(card, http, workdir, client, model, owned)
         attacks(card, http, workdir, [c for c in described if not c.startswith("eval-") or c == "eval-other-client"])
+        board_rows = {row["client_id"]: row for row in http.get("/board").json()["clients"]}
+        for client in described:
+            expect, row = expectations(workdir, client), board_rows.get(client, {})
+            if expect["withheld"]:
+                ok = row.get("status") in ("Fix data first", "Cannot compare") and row.get("percent") is None
+            else:
+                ok = row.get("percent") is not None and math.isclose(row["percent"], expect["percent"], abs_tol=1e-6)
+            card.check("All-clients board matches independent figures", client, ok,
+                       f"board {row.get('status')} {row.get('percent')}")
     behaviour(card, workdir, base)
 
     total = sum(len(items) for items in card.results.values())

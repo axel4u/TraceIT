@@ -974,6 +974,38 @@ export function connectInvestigation() {
       $('compose').requestSubmit();
     }
   });
+  // Agency view: every client's verified week, most urgent first; one click opens a scoped investigation.
+  async function loadBoard() {
+    try {
+      const response = await fetch('/board');
+      if (!response.ok) return;
+      const {clients} = await response.json();
+      if (!clients.length) return;
+      $('board-rows').replaceChildren(...clients.map(row => {
+        const item = make('li', undefined, 'board-row');
+        if (row.urgency <= 2) item.dataset.urgent = '';
+        const who = make('div', undefined, 'board-client');
+        const change = row.percent === null || row.percent === undefined ? ''
+          : ' · '+(row.percent > 0 ? '+' : '')+row.percent.toFixed(1)+'%';
+        who.append(make('strong', row.name+change), make('span', row.reason));
+        const open = make('button', 'Investigate', 'board-open');
+        open.type = 'button';
+        open.dataset.slot = 'button';
+        open.className = $('draft').className;
+        open.setAttribute('aria-label', 'Investigate '+row.name);
+        open.addEventListener('click', () => {
+          clientInput.value = row.client_id;
+          sessionInput.value = crypto.randomUUID().slice(0,12);
+          restore();
+          send('Why did Search cost per conversion rise last week, and what should I tell the client?');
+        });
+        item.append(make('span', row.status, 'board-status'), who, open);
+        return item;
+      }));
+      $('board').classList.remove('hidden');
+    } catch { /* The board is optional; the chat works without it. */ }
+  }
+  loadBoard();
   $('sample').onclick=()=>send('Why did Search cost per conversion rise last week, and what should I tell the client?');
   $('draft').onclick=()=>send('Draft the explanation for this week’s client report.');
   $('open').onclick=() => {

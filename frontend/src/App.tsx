@@ -113,6 +113,14 @@ function Intro() {
             Ask about a change. TraceIT compares the periods, splits the movement by campaign,
             checks the edit history against GA4, and shows the rows behind every number.
           </p>
+          <section className="board hidden" id="board" aria-labelledby="board-title">
+            <div className="board-head">
+              <h2 id="board-title">This week across clients</h2>
+              <a id="digest" href="/board/digest" className="download">Monday digest</a>
+            </div>
+            <p className="board-note" id="board-note">Verified offline, most urgent first. No AI is used for this list.</p>
+            <ol id="board-rows" className="board-rows" />
+          </section>
           <p className="scroll-hint">How answers are checked <span aria-hidden>↓</span></p>
         </div>
         <ol className="steps">

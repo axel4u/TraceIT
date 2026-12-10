@@ -307,3 +307,24 @@ def test_report_review_is_recorded_against_the_exact_draft(tmp_path):
     post(client,"Draft the client report again with the device split.",session_id="rev")
     text=report()
     assert "Review status: Pending approval" in text and "(an earlier draft)" in text
+
+
+@requires_interview_data
+def test_board_ranks_clients_and_survives_a_broken_one(tmp_path):
+    root=tmp_path/"fixtures"
+    shutil.copytree(ROOT/"fixtures",root)
+    (root/"zeta").mkdir()
+    (root/"zeta"/"meta.json").write_text('{"client_id": "zeta"}',encoding="utf-8")  # Every other file missing.
+    client=TestClient(service(tmp_path,root=root))
+    rows=client.get("/board").json()["clients"]
+    assert [(row["client_id"],row["status"]) for row in rows]==[
+        ("zeta","Fix data first"),("globex","Check tracking"),("acme","Investigate"),("initech","Steady")]
+    acme=rows[2]
+    _,events=post(client,"Why did Search cost per conversion rise last week?",session_id="board")
+    figures=events[-1]["comparison"]["figures"]
+    assert acme["current_cpa"]==figures["current"]["cpa"] and acme["percent"]==figures["percent"]
+    assert acme["lead"]["name"]=="Search - Generic" and acme["takeaway"].startswith("Search cost per conversion rose 37%")
+    digest=client.get("/board/digest")
+    assert digest.status_code==200 and "attachment" in digest.headers["content-disposition"]
+    assert "4 clients: 1 fix data first, 1 check tracking, 1 investigate, 1 steady" in digest.text
+    assert not re.search(r"\[[0-9a-f]{12}\]",digest.text)  # Citations are stripped; the digest points to the app.

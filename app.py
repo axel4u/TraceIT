@@ -35,6 +35,7 @@ def load_env_file(path=Path(__file__).with_name(".env")):
 
 load_env_file()
 
+import board
 import reproduce
 from investigation import (BUDGET_RESERVE, DEFAULT_MODEL, MODEL_CHOICES, Investigation, Planner, brief_answer,
                            budget_status, is_measurement_edit, public_context, render)
@@ -466,6 +467,17 @@ def create_app(root=None, database=None, planner_factory=Planner):
         value=reviewed_report(value,store.reviews(session_id))
         return PlainTextResponse(value,media_type="text/markdown",
                                  headers={"Content-Disposition":'attachment; filename="client-report.md"'})
+
+    @app.get("/board")
+    def client_board():
+        """Every client's verified week at a glance: the agency's view, before any session is opened.
+        A deployed version would list only the clients the signed-in user is entitled to."""
+        return dict(clients=board.board(tools))
+
+    @app.get("/board/digest")
+    def monday_digest():
+        return PlainTextResponse(board.digest(board.board(tools)),media_type="text/markdown",
+                                 headers={"Content-Disposition":'attachment; filename="monday-digest.md"'})
 
     @app.post("/sessions/{session_id}/report/review")
     def review_report(session_id: str,review: ReportReview):
