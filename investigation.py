@@ -514,6 +514,16 @@ def analysis_line(run, key):
             f"Executed code, filters and row IDs are in the cited evidence; display rounds to 4 decimals. {cite(key)}")
 
 
+def zero_conversion_note(figures):
+    """Name the week(s) whose CPA is undefined because no Search conversions were recorded."""
+    weeks = [name for name in ("baseline", "current") if not figures[name]["conversions"]]
+    if not weeks:
+        return "At least one period has no recorded conversions."
+    which = "Both weeks" if len(weeks) == 2 else f"The {weeks[0]} week"
+    return (f"{which} recorded 0 Search conversions, so cost per conversion is undefined "
+            f"and the change cannot be measured.")
+
+
 def missing_query_dates(item):
     query = item["query"]
     return daterange((query["start"], query["end"])) - {row["date"] for row in item["rows"]}
@@ -528,7 +538,7 @@ def brief_answer(run, review, message, full_answer):
     if figures["delta"] is None:
         missing = [day for window in figures["coverage"] for day in window]
         detail = ("Missing Search dates: " + ", ".join(missing) + "." if missing
-                  else "At least one period has no recorded conversions.")
+                  else zero_conversion_note(figures))
         return dict(headline="Search CPA comparison unavailable", detail=detail+" "+sources,
                     takeaway="We need complete Search cost and conversion data before quantifying the change. "+sources,
                     periods=periods)
@@ -696,12 +706,13 @@ def render(run, timeline, ga, review, drilldowns, public=None, message="", analy
         missing_dates = ", ".join(day for window in current["coverage"] for day in window)
         lines.append(f"**Comparison unavailable:** Search records are missing for {missing_dates}. {cite(*ads)}")
     else:
-        lines.append(f"{currency} {number(prior['cpa'])} → {currency} {number(new['cpa'])}. "
+        cpa = lambda total: (f"{currency} {number(total['cpa'])}" if total["cpa"] is not None
+                             else "undefined (0 conversions)")
+        lines.append(f"{cpa(prior)} → {cpa(new)}. "
                      f"Spend {number(prior['cost'])} → {number(new['cost'])}; "
                      f"Ads conversions {number(prior['conversions'])} → {number(new['conversions'])}. {cite(*ads)}")
     if current["delta"] is None and not any(current["coverage"]):
-        lines.append("**Cannot be determined:** a period has missing data or zero conversions. "
-                     f"Missing Search dates: {current['coverage']}. {cite(*ads)}")
+        lines.append(f"**Cannot be determined:** {zero_conversion_note(current)} {cite(*ads)}")
     elif current["delta"] is not None:
         stable = current["percent"] is not None and abs(current["percent"]) < MATERIAL_PERCENT
         lines.extend([f"**Measured change:** {currency} {number(current['delta'],True)} "

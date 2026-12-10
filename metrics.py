@@ -29,6 +29,11 @@ class FixtureValidationError(ValueError):
     pass
 
 
+def campaign_type(value):
+    """Exports differ in case and spacing ("Search", "Performance Max"); compare one canonical form."""
+    return "_".join(value.upper().replace("-", " ").split())
+
+
 def fixture_date(value):
     if not isinstance(value, str) or date.fromisoformat(value).isoformat() != value:
         raise ValueError("Dates must use YYYY-MM-DD.")
@@ -157,8 +162,12 @@ class FixtureTools:
                 day = event_day(row, scope.timezone)
             if not start <= day <= end:
                 continue
-            if dataset == "campaign" and search_only and row["campaign_type"] != "SEARCH":
-                continue
+            if dataset == "campaign":
+                kind = campaign_type(row["campaign_type"])
+                if search_only and kind != "SEARCH":
+                    continue
+                if kind != row["campaign_type"]:
+                    row = dict(row, campaign_type=kind)
             if campaign_id is not None and row.get("campaign_id") != campaign_id:
                 continue
             if source is not None and row.get("session_source") != source:

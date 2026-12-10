@@ -128,6 +128,33 @@ def build(source_root, output_root, base="acme"):
     variant("eval-zero-conversions", "zero Search conversions in the current week", zero,
             customer_id="000-111-2225", ga4_property="properties/900004")
 
+    # No Search conversions in the baseline week: the percentage change has no base.
+    def zero_baseline(data):
+        for row in data["ads_campaign_daily"]["rows"]:
+            if row["campaign_type"] == "SEARCH" and "2026-11-23" <= row["date"] <= "2026-11-29":
+                row["conversions"] = 0
+    variant("eval-zero-baseline", "zero Search conversions in the baseline week", zero_baseline,
+            customer_id="000-111-2228", ga4_property="properties/900007")
+
+    # UI exports spell campaign types in title case ("Search", "Performance Max").
+    def title_case(data):
+        for row in data["ads_campaign_daily"]["rows"]:
+            row["campaign_type"] = row["campaign_type"].replace("_", " ").title()
+    variant("eval-title-case", "campaign types written as Search, Performance Max", title_case,
+            customer_id="000-111-2229", ga4_property="properties/900008")
+
+    # One Search campaign launches in the current week and another pauses after the baseline week.
+    def launch_pause(data):
+        rows = data["ads_campaign_daily"]["rows"]
+        search = sorted({r["campaign_id"] for r in rows if r["campaign_type"] == "SEARCH"}, key=str)
+        launched, paused = search[0], search[-1]
+        data["ads_campaign_daily"]["rows"] = [
+            r for r in rows
+            if not (r["campaign_id"] == launched and r["date"] < "2026-11-30")
+            and not (r["campaign_id"] == paused and r["date"] >= "2026-11-30")]
+    variant("eval-launch-pause", "a Search campaign launches and another pauses between the weeks", launch_pause,
+            customer_id="000-111-2230", ga4_property="properties/900009")
+
     # The current week repeats the baseline week exactly: nothing to explain.
     def flat(data):
         rows = data["ads_campaign_daily"]["rows"]

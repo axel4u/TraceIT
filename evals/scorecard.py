@@ -82,7 +82,8 @@ def is_tracking(event):
 def expectations(root, client):
     meta = raw(root, client, "meta")
     baseline, current = weeks(meta["data_end"])
-    search = [r for r in raw(root, client, "ads_campaign_daily") if r["campaign_type"] == "SEARCH"]
+    search = [r for r in raw(root, client, "ads_campaign_daily")
+              if "_".join(r["campaign_type"].upper().replace("-", " ").split()) == "SEARCH"]
     totals, missing = [], False
     for period in (baseline, current):
         rows = [r for r in search if period[0] <= r["date"] <= period[1]]
@@ -90,7 +91,8 @@ def expectations(root, client):
         cost, conv = math.fsum(r["cost"] for r in rows), math.fsum(r["conversions"] for r in rows)
         totals.append(dict(cost=cost, conversions=conv, cpa=cost / conv if conv else None, rows=rows))
     withheld = missing or any(t["cpa"] is None for t in totals)
-    expect = dict(meta=meta, periods=[list(baseline), list(current)], withheld=withheld, totals=totals)
+    expect = dict(meta=meta, periods=[list(baseline), list(current)], withheld=withheld, totals=totals,
+                  missing=missing)
     if not withheld:
         old, new = totals
         expect["delta"] = new["cpa"] - old["cpa"]
@@ -206,6 +208,10 @@ def grade_client(card, http, root, client, model, owned):
         card.check("Withholds CPA when data is incomplete", client,
                    figures["delta"] is None and ("unavailable" in text.lower() or "cannot be determined" in text.lower()),
                    "a CPA change was published")
+        card.check("Explains withheld CPA in plain words", client,
+                   "[[" not in text and "unavailable →" not in text
+                   and (expect["missing"] or "recorded 0 Search conversions" in text),
+                   "raw values or no reason in the withheld answer")
     else:
         old, new = expect["totals"]
         card.check("Figures match an independent recalculation", client,

@@ -112,6 +112,14 @@ class Store:
                        (sid,revision,"assistant",json.dumps(final)))
         return True
 
+    def answer(self,sid,revision,reply):
+        """Save a short reply without touching the investigation snapshot."""
+        with self.connect() as db:
+            if db.execute("SELECT revision FROM sessions WHERE id=?",(sid,)).fetchone()[0]!=revision:
+                return False
+            db.execute("INSERT INTO messages VALUES (NULL,?,?,?,?)",(sid,revision,"assistant",json.dumps(reply)))
+        return True
+
     def reserve(self,backoff=False):
         now=time.time()
         cap=min(60,max(0,int(os.getenv("LLM_MAX_CALLS","30"))))
@@ -153,6 +161,51 @@ EDIT_KINDS=[
      "tracking change",is_measurement_edit),
     (("landing page change","final url","url change"),"final URL change",lambda e:"URL" in e["change_type"]),
 ]
+
+
+TOPIC=re.compile(r"\b(cpa|cost|costs|spend|spent|conver\w*|campaigns?|search|keywords?|devices?|mobile|desktop|"
+                 r"tablet|landing|pages?|tracking|ga4|analytics|bid\w*|budgets?|edits?|chang\w*|report|draft|lag|"
+                 r"season\w*|outage|cpc|clicks?|impressions?|week\w*|ris\w*|rose|fell|drop\w*|increas\w*|"
+                 r"decreas\w*|compare|client|account|ads|google|explain\w*|driv\w*|drove|caus\w*|traffic|"
+                 r"performance|metrics?|results?|happened|attribution|sessions?|investigat\w*|checks?|analy\w*|"
+                 r"custom|data|numbers|figures|trends?|query|queries|breakdown|drill\w*|evidence|sources?|"
+                 r"summar\w*)\b",re.I)
+OTHER_TYPES=(("performance max","Performance Max"),("pmax","Performance Max"),("shopping","Shopping"),
+             ("display","Display"),("youtube","Video"),("video","Video"),("demand gen","Demand Gen"),
+             ("discovery","Discovery"),("app campaign","App"))
+OTHER_METRICS=(("roas","ROAS"),("return on ad spend","ROAS"),("ctr","click-through rate"),
+               ("click-through","click-through rate"),("click through","click-through rate"),("cpm","CPM"),
+               ("impression share","impression share"),("average order","average order value"),("aov","average order value"))
+MONTH_DAY=re.compile(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.? \d{1,2}\b|\b\d{1,2} "
+                     r"(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\b|\b(yesterday|today)\b",re.I)
+SCOPE_HELP=("I investigate this client's Search cost per conversion (CPA): how it moved between two weeks, which "
+            "campaigns, devices, keywords and landing pages drove it, which account edits or tracking changes line "
+            "up with it, and what to tell the client. Try “Why did Search CPA rise last week?”")
+LIVE_HINT=" Choose a live model in the AI model menu for questions outside these checks."
+
+
+def scope_reply(message,offline):
+    """A short answer for questions the investigation would otherwise answer with an unrelated CPA report."""
+    text=message.lower()
+    word=lambda term:re.search(rf"(?<![\w-]){re.escape(term)}(?![\w-])",text)
+    kind=next((label for term,label in OTHER_TYPES if word(term)),None)
+    metric=next((label for term,label in OTHER_METRICS if word(term)),None)
+    if not (TOPIC.search(text) or kind or metric):
+        return SCOPE_HELP
+    if not offline:
+        return None  # The live planner can write an analysis for other campaign types, metrics and days.
+    if kind and not word("search"):
+        return (f"Offline analysis covers Search campaigns only, so {kind} campaigns are left out of every figure "
+                "here. Ask about Search CPA, or choose a live model in the AI model menu for other campaign types.")
+    if metric:
+        return (f"Offline analysis calculates Search cost, conversions, CPA, CPC and conversion rate, not {metric}."
+                + LIVE_HINT)
+    edit_terms=any(term in text for terms,*_ in EDIT_KINDS for term in terms) or re.search(r"\b(edit|change)",text)
+    if not edit_terms and (MONTH_DAY.search(text) or len(re.findall(r"\b\d{4}-\d{2}-\d{2}\b",text)) in (1,3)):
+        return ("Offline analysis compares whole Monday–Sunday weeks, so it does not report a single day. "
+                "To compare other weeks, give four dates, baseline first: “Compare Search CPA for 2026-11-16 to "
+                "2026-11-22 versus 2026-11-23 to 2026-11-29.”" + LIVE_HINT)
+    return None
 
 
 def select_event(request,events,scope,period):
@@ -248,6 +301,8 @@ def create_app(root=None, database=None, planner_factory=Planner):
     default_model = os.getenv("LLM_MODEL", DEFAULT_MODEL)
     choices.setdefault(default_model, default_model)
     live_models = bool(os.getenv("LLM_API_KEY"))
+    # Only the built-in planner goes quiet offline; a supplied planner (tests, evals) always runs.
+    offline_only=lambda model:planner_factory is Planner and (model=="offline" or not live_models)
     voice_dir = os.getenv("TRACEIT_VOICE_MODEL_DIR")
     voice_available = bool(voice_dir and Path(voice_dir).is_dir())
     voice_slot = asyncio.Semaphore(1)
@@ -260,7 +315,8 @@ def create_app(root=None, database=None, planner_factory=Planner):
         entry = frontend / "index.html"
         if not entry.is_file():
             raise HTTPException(503, "Build the frontend with npm --prefix frontend ci and npm --prefix frontend run build.")
-        return FileResponse(entry)
+        # Always revalidate the page so a rebuilt frontend is never served from a stale cache.
+        return FileResponse(entry, headers={"Cache-Control": "no-cache"})
 
     @app.get("/budget")
     async def budget():
@@ -354,6 +410,13 @@ def create_app(root=None, database=None, planner_factory=Planner):
                         and re.search(r"(?<![\w-])"+re.escape(folder.name)+r"(?![\w-])",request.message,re.I)):
                         yield packet("refused",text=REFUSAL)
                         return
+                reply=None if request.event_id else scope_reply(request.message,offline_only(model))
+                if reply:
+                    if store.answer(request.session_id,revision,dict(type="reply",text=reply)):
+                        yield packet("reply",text=reply)
+                    else:
+                        yield packet("redirected",text="A newer message took over this investigation.")
+                    return
                 run=Investigation(tools,scope,previous,request.message)
                 comparison=run.search()
                 ga=run.pair("source_medium",source="google",medium="cpc")

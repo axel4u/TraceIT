@@ -84,8 +84,9 @@ Set alternate data before starting Uvicorn, for example `$env:FIXTURES_DIR = 'C:
 ### Evaluating with your fixtures
 
 1. Use the same directory and JSON schema described in the interview brief. Put each client’s directory directly under the fixture root. For example, if your metadata is at `C:\review\fixtures\test-client\meta.json`, the fixture root is `C:\review\fixtures` and the client ID is `test-client`. Keep the client, Ads account, and GA4 property IDs consistent across the applicable files.
-2. In the terminal that starts TraceIT, set `$env:FIXTURES_DIR = 'C:\review\fixtures'` and run `python -m uvicorn app:app --host 127.0.0.1 --port 8080` with the project dependencies installed. Restart Uvicorn when changing the fixture root.
-3. In TraceIT, open **Settings**, enter `test-client`, and click **New investigation**. Ask about last week as usual. TraceIT derives the weeks from your `data_end`. To compare other weeks, ask, for example, “Compare Search CPA for 2026-10-05 to 2026-10-11 versus 2026-10-12 to 2026-10-18.” Start with the baseline dates and use periods covered by your fixtures. A new session prevents earlier saved evidence from being reused against changed data.
+2. Optionally run `python check_fixtures.py C:\review\fixtures` first. It applies the app's own validation to every client and reports which weeks “last week” will compare, the campaign types found (matched without regard to case, so `Search` and `SEARCH` are the same), and any week whose CPA will be withheld for missing dates or zero conversions.
+3. In the terminal that starts TraceIT, set `$env:FIXTURES_DIR = 'C:\review\fixtures'` and run `python -m uvicorn app:app --host 127.0.0.1 --port 8080` with the project dependencies installed. Restart Uvicorn when changing the fixture root.
+4. In TraceIT, open **Settings**, enter `test-client`, and click **New investigation**. Ask about last week as usual. TraceIT derives the weeks from your `data_end`. To compare other weeks, ask, for example, “Compare Search CPA for 2026-10-05 to 2026-10-11 versus 2026-10-12 to 2026-10-18.” Start with the baseline dates and use periods covered by your fixtures. A new session prevents earlier saved evidence from being reused against changed data.
 
 Each client folder needs the following files.
 

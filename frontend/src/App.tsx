@@ -194,7 +194,6 @@ export function App() {
       <div className="shell" id="shell">
         <main className="workspace" id="workspace">
           <Intro />
-          <section id="comparison" className="summary hidden" aria-label="Verified Search CPA comparison" />
           <section className="conversation" aria-label="Investigation chat">
             <header className="chat-head">
               <h2>Investigation</h2>
@@ -205,7 +204,7 @@ export function App() {
                 <a id="download" className="download hidden">Download draft</a>
               </div>
             </header>
-            <div id="messages" className="messages" role="log" aria-label="Chat messages" />
+            <div id="messages" className="messages" role="log" aria-live="off" aria-label="Chat messages" />
           </section>
           <Composer />
         </main>

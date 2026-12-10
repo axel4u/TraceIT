@@ -37,6 +37,7 @@ export function connectInvestigation() {
     $('sidebar').classList.toggle('hidden',!open);
     $('shell').classList.toggle('has-inspector',open);
     $('toggle-inspector').setAttribute('aria-expanded',String(open));
+    refreshMotion?.();
     if (open && matchMedia('(max-width: 730px)').matches) jump($('sidebar'));
     if (!open && restoreFocus) $('toggle-inspector').focus();
   }
@@ -239,8 +240,11 @@ export function connectInvestigation() {
         return option;
       }));
       const saved = localStorage.getItem('traceit-model');
-      picker.value = modelNames.has(saved) && (liveModels || saved==='offline') ? saved : config.default;
+      // The server's default: its configured model when a key is set, otherwise Offline analysis.
+      const fallback = modelNames.has(config.default) ? config.default : 'offline';
+      picker.value = modelNames.has(saved) && (liveModels || saved==='offline') ? saved : fallback;
       if (!liveModels) $('model-note').textContent = 'Live models need a LiteLLM key.';
+      picker.title = liveModels ? 'Live models are billed to the LiteLLM key; Offline analysis is free.' : '';
     } catch {
       $('model-note').textContent = 'Using the server default.';
     }
@@ -297,6 +301,25 @@ export function connectInvestigation() {
   function humanize(key) {
     const text = key.replace(/_/g,' ').replace(/\s+/g,' ').trim();
     return text.charAt(0).toUpperCase()+text.slice(1);
+  }
+  // Ads enums as the Ads UI writes them: TARGET_CPA -> Target CPA, MAXIMIZE_CLICKS -> Maximize clicks.
+  const acronyms = new Set(['cpa','cpc','cpm','roas','ga4','url','id']);
+  function prettyEnum(text) {
+    return String(text ?? '').replace(/\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b|\b[A-Z]{4,}\b/g, word => {
+      const parts = word.toLowerCase().split('_').map(part => acronyms.has(part) ? part.toUpperCase() : part);
+      const joined = parts.join(' ');
+      return acronyms.has(parts[0].toLowerCase()) ? joined : joined.charAt(0).toUpperCase()+joined.slice(1);
+    });
+  }
+  const timeFormat = new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:'UTC'});
+  function formatTime(stamp) {
+    const time = new Date(stamp);
+    return Number.isNaN(time.getTime()) ? String(stamp) : timeFormat.format(time)+' UTC';
+  }
+  const dayFormat = new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',timeZone:'UTC'});
+  function formatDay(iso) {
+    const day = new Date(iso+'T00:00:00Z');
+    return Number.isNaN(day.getTime()) ? String(iso) : dayFormat.format(day);
   }
   function table(headers, rows, cls='data') {
     const node = make('table',undefined,cls);
@@ -359,30 +382,51 @@ export function connectInvestigation() {
       else node.append(document.createTextNode(part));
     }
   }
-  // Every plausible cause, labelled, with the evidence behind it.
+  // Every plausible cause, labelled, with the evidence behind it. Decided causes first;
+  // the ones this data cannot settle fold away. A follow-up that checked the same causes starts closed.
+  const verdictOrder = ['supported','ruled out','cannot be determined'];
+  let lastCausesKey = '';
+  function causeRow(item, scope) {
+    const row = make('li');
+    const verdict = make('span',item.label,'verdict-chip');
+    verdict.dataset.label = item.label.replace(/\s+/g,'-');
+    const body = make('div');
+    body.append(make('strong',item.cause),make('p',item.reason));
+    const refs = make('div',undefined,'cause-refs');
+    refs.append(...item.sources.slice(0,2).map(id => citation(id,scope)));
+    body.append(refs);
+    row.append(verdict,body);
+    return row;
+  }
   function causesCard(causes, scope) {
     const card = make('details',undefined,'causes');
-    card.open = true;
-    const counts = ['supported','ruled out','cannot be determined']
+    const key = JSON.stringify(causes.map(c => [c.cause,c.label]));
+    const repeated = key === lastCausesKey;
+    lastCausesKey = key;
+    card.open = !repeated;
+    const sorted = [...causes].sort((a,b) => verdictOrder.indexOf(a.label)-verdictOrder.indexOf(b.label));
+    const open = sorted.filter(c => c.label === 'cannot be determined');
+    const decided = sorted.filter(c => c.label !== 'cannot be determined');
+    const counts = verdictOrder
       .map(label => [label, causes.filter(c => c.label===label).length]).filter(([,n]) => n);
     const summary = make('summary');
-    summary.append(make('span','Causes checked','eyebrow'),
+    summary.append(make('span',repeated ? 'Causes checked · same as the previous answer' : 'Causes checked','eyebrow'),
       make('span',counts.map(([label,n]) => n+' '+label).join(' · '),'causes-count'));
     card.append(summary);
-    const list = make('ul');
-    for (const item of causes) {
-      const row = make('li');
-      const verdict = make('span',item.label,'verdict-chip');
-      verdict.dataset.label = item.label.replace(/\s+/g,'-');
-      const body = make('div');
-      body.append(make('strong',item.cause),make('p',item.reason));
-      const refs = make('div',undefined,'cause-refs');
-      refs.append(...item.sources.slice(0,2).map(id => citation(id,scope)));
-      body.append(refs);
-      row.append(verdict,body);
-      list.append(row);
+    if (decided.length) {
+      const list = make('ul');
+      list.append(...decided.map(item => causeRow(item,scope)));
+      card.append(list);
     }
-    card.append(list);
+    if (open.length) {
+      const more = make('details',undefined,'causes-more');
+      more.open = !decided.length;
+      more.append(make('summary',open.length+(open.length===1 ? ' cause' : ' causes')+' this data cannot settle'));
+      const list = make('ul');
+      list.append(...open.map(item => causeRow(item,scope)));
+      more.append(list);
+      card.append(more);
+    }
     return card;
   }
   function plain(text) {
@@ -400,7 +444,7 @@ export function connectInvestigation() {
     if (role==='assistant' && summary) {
       const seen = new Set();
       const head = make('header',undefined,'answer-head');
-      head.append(make('span',final?.review ? 'Cause review' : 'Finding','eyebrow'),make('span',summary.periods,'answer-period'));
+      head.append(make('span',final?.review ? 'Cause review' : 'Finding','eyebrow'),make('span',String(summary.periods || '').replace(/\d{4}-\d{2}-\d{2}/g,formatDay),'answer-period'));
       article.append(head,paragraph(summary.headline,'answer-headline',seen),paragraph(summary.detail,'answer-detail',seen));
       const analysisId = summary.focus?.startsWith('**Custom analysis') && summary.focus.match(/\[([a-f0-9]{12})\]/)?.[1];
       const analysis = analysisId && final?.analyses?.find(item => item.source === analysisId);
@@ -425,7 +469,6 @@ export function connectInvestigation() {
       const checks = blocks.filter(block => block.startsWith('**')).length;
       details.append(make('summary','Full investigation · '+checks+' checks'),...blocks.map(block => paragraph(block)));
       article.append(details);
-      for (const child of article.children) reveal(child);
     } else if (role==='assistant' && takeawayIndex>=3) {
       const main = blocks.slice(0,3);
       const extra = blocks.slice(3,takeawayIndex);
@@ -520,7 +563,7 @@ export function connectInvestigation() {
         const columns=preferred.filter(key => present.has(key)).slice(0,8);
         const shown=data.rows.slice(0,200);
         records.append(make('summary','Source records · '+data.rows.length.toLocaleString()),
-          table(columns,shown.map(row => columns.map(key => row[key])),'data records'));
+          table(columns.map(humanize),shown.map(row => columns.map(key => row[key])),'data records'));
         if (data.rows.length>shown.length) records.append(make('p','First '+shown.length+' rows shown. All rows are in the raw record below.','method'));
         panel.append(records);
       }
@@ -532,15 +575,54 @@ export function connectInvestigation() {
       if (panel.dataset.selected===id) panel.replaceChildren(make('p',error.message,'empty'));
     }
   }
-  function showReview(review, scope) {
+  // Campaign figures for the full days before and after the edit, as the server computed them.
+  async function beforeAfter(review, scope, panel) {
+    const ids = review.before_after || [];
+    if (!ids.length) return;
+    const block = make('section',undefined,'before-after');
+    block.append(make('h3','Campaign before and after the edit'),make('p','Loading the two windows…','muted'));
+    panel.querySelector('.verdict-reason')?.before(block);
+    try {
+      const windows = await Promise.all(ids.map(async id => {
+        const response = await fetch(path(scope,'/evidence/'+id));
+        if (!response.ok) throw Error('unavailable');
+        return [id, await response.json()];
+      }));
+      if (panel.dataset.event !== review.event.change_event_id) return;
+      const money = new Intl.NumberFormat(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+      const whole = new Intl.NumberFormat(undefined,{maximumFractionDigits:1});
+      const pct = new Intl.NumberFormat(undefined,{style:'percent',maximumFractionDigits:2});
+      const fmt = (value, format) => Number.isFinite(value) ? format.format(value) : '—';
+      const days = q => Math.round((new Date(q.end)-new Date(q.start))/864e5)+1;
+      const rows = windows.map(([,data]) => {
+        const t = data.figures?.total || {}, q = data.query;
+        const label = (new Date(q.start) < new Date(review.event_day) ? 'Before · ' : 'After · ')
+          + (q.start===q.end ? formatDay(q.start) : formatDay(q.start)+'–'+formatDay(q.end)) + ' ('+days(q)+'d)';
+        return [label, fmt(t.cpa,money), fmt(t.cpc,money), fmt(t.cvr,pct), fmt(t.conversions,whole), fmt(t.cost,money)];
+      });
+      const grid = table(['Window','CPA','CPC','Conv. rate','Conv.','Cost'],rows,'data compact');
+      const refs = make('div',undefined,'cause-refs');
+      refs.append(...windows.map(([id]) => citation(id,scope)));
+      block.replaceChildren(make('h3','Campaign before and after the edit'),grid,refs,
+        make('p','Full days only; the edit day is excluded. A short window and conversion lag make this a timing check, not proof.','method'));
+    } catch {
+      block.replaceChildren(make('h3','Campaign before and after the edit'),
+        make('p','The before and after figures could not be loaded. Open the sources under Checks to see them.','empty'));
+    }
+  }
+  function describeEvent(event) {
+    return event.resource_name+' · '+prettyEnum(event.change_type).toLowerCase()+', '+formatTime(event.timestamp_utc);
+  }
+  function showReview(review, scope, timeline=[]) {
     if (!review) return;
     const panel=$('review'), event=review.event;
     panel.dataset.verdict=review.verdict.replace(/\s+/g,'-');
+    panel.dataset.event=event.change_event_id;
     panel.replaceChildren(make('h3',event.resource_name),Object.assign(make('div',review.verdict,'verdict'),{title:'Verdict'}),
-      make('p',event.old_value+' → '+event.new_value),
-      make('p',event.timestamp_utc+' · '+event.change_event_id,'muted'),
-      make('p','Affected scope: '+review.scope+(review.campaign_id?' · campaign '+review.campaign_id:'')),
-      make('p',review.reason,'section'));
+      make('p',prettyEnum(event.old_value)+' → '+prettyEnum(event.new_value),'edit-change'),
+      make('p',prettyEnum(event.change_type)+' · '+formatTime(event.timestamp_utc),'muted'),
+      make('p',review.reason,'section verdict-reason'));
+    beforeAfter(review,scope,panel);
     for (const check of review.checks) {
       const item=make('div',undefined,'check');
       item.append(make('h3',check.label));
@@ -552,26 +634,35 @@ export function connectInvestigation() {
       panel.append(item);
     }
     if (review.overlap.length) {
-      panel.append(make('p','Other edits in the current window: '+review.overlap.join(', '),'muted'));
+      const known = new Map(timeline.map(item => [item.change_event_id,item]));
+      const names = review.overlap.map(id => known.has(id) ? describeEvent(known.get(id)) : id);
+      const other = make('div',undefined,'section');
+      const list = make('ul',undefined,'overlap');
+      list.append(...names.map(name => make('li',name)));
+      other.append(make('h3','Other edits in the same week'),list);
+      panel.append(other);
     }
     const finish=make('div',undefined,'section');
     finish.append(make('h3','What would change the verdict'),make('p',review.what_would_change));
     panel.append(finish);
   }
-  function showComparison(comparison, currency, periods='') {
-    const area = $('comparison');
+  // The verified comparison renders inside the answer it belongs to, once per distinct comparison.
+  let lastComparisonKey = '';
+  function showComparison(article, comparison, currency, periods='') {
     const figures = comparison?.figures;
-    if (!Number.isFinite(figures?.baseline?.cpa) || !Number.isFinite(figures?.current?.cpa)) {
-      area.classList.add('hidden');
-      return;
-    }
+    if (!article || !Number.isFinite(figures?.baseline?.cpa) || !Number.isFinite(figures?.current?.cpa)) return;
+    const key = JSON.stringify([periods,figures.baseline.cpa,figures.current.cpa,comparison.source_ids]);
+    if (key === lastComparisonKey) return;
+    lastComparisonKey = key;
+    const area = make('section',undefined,'summary');
+    area.setAttribute('aria-label','Verified Search CPA comparison');
     const format = new Intl.NumberFormat(undefined, {minimumFractionDigits:2,maximumFractionDigits:2});
     const signed = new Intl.NumberFormat(undefined, {minimumFractionDigits:2,maximumFractionDigits:2,signDisplay:'always'});
     const money = value => [currency,format.format(value)].filter(Boolean).join(' ');
     const head = make('header',undefined,'summary-head');
     const title = make('div');
-    title.append(make('span','Search cost per conversion · '+periods,'eyebrow'),
-      make('h2',money(figures.baseline.cpa)+' → '+money(figures.current.cpa)));
+    // The answer headline above already states both CPAs; the card names what it breaks down.
+    title.append(make('h3','Where the change in cost per conversion came from'));
     const stats = make('dl',undefined,'summary-stats');
     const delta = Number.isFinite(figures.delta) ? signed.format(figures.delta) : '—';
     const pct = Number.isFinite(figures.percent) ? ' ('+signed.format(figures.percent)+'%)' : '';
@@ -581,12 +672,28 @@ export function connectInvestigation() {
     head.append(title,stats);
     const scene = buildWaterfall(figures,currency);
     scene.setAttribute('role','img');
-    scene.setAttribute('aria-label','Waterfall from baseline CPA '+money(figures.baseline.cpa)+' through each campaign contribution to current CPA '+money(figures.current.cpa)+'.');
+    const steps = figures.contributions.map(c => c.name+' '+signed.format(c.contribution));
+    if (Number.isFinite(figures.remainder) && Math.abs(figures.remainder) >= 0.005) steps.push('not explained by campaign '+signed.format(figures.remainder));
+    scene.setAttribute('aria-label','Waterfall: baseline CPA '+money(figures.baseline.cpa)+'; '+steps.join('; ')+'; current CPA '+money(figures.current.cpa)+'.');
+    // On narrow columns the 3D labels are too small to read; this list carries the same figures there.
+    const list = make('ol',undefined,'wf-list');
+    list.setAttribute('aria-hidden','true');
+    const listRows = [['Baseline CPA',money(figures.baseline.cpa),'base'],
+      ...figures.contributions.map(c => [c.name,signed.format(c.contribution),c.contribution >= 0 ? 'up' : 'down'])];
+    if (Number.isFinite(figures.remainder) && Math.abs(figures.remainder) >= 0.005) listRows.push(['Remainder',signed.format(figures.remainder),'rest']);
+    listRows.push(['Current CPA',money(figures.current.cpa),'current']);
+    list.append(...listRows.map(([name,value,kind]) => {
+      const item = make('li');
+      item.dataset.kind = kind;
+      item.append(make('span',name),make('span',value,'num'));
+      return item;
+    }));
     const legend = make('p','Each step is a campaign’s measured contribution per conversion; the steps and the remainder add up to the change. Values from the verified comparison.','summary-note');
     const sources = make('div',undefined,'summary-sources');
     for (const id of comparison.source_ids) sources.append(citation(id,scopeOf()));
-    area.replaceChildren(head,scene,legend,sources);
-    area.classList.remove('hidden');
+    area.replaceChildren(head,scene,list,legend,sources);
+    const anchor = article.querySelector('.answer-detail') || article.querySelector('p');
+    if (anchor) anchor.after(area); else article.append(area);
     reveal(area);
     refreshMotion?.();
   }
@@ -594,13 +701,13 @@ export function connectInvestigation() {
   let currentScope;
   const scopeOf = () => currentScope || binding();
   function display(final,scope,addMessage=true) {
+    let article = $('messages').lastElementChild;
     if (addMessage) {
       learnSources(final);
-      const article = message(final.text,'assistant',scope,final.summary,final);
+      article = message(final.text,'assistant',scope,final.summary,final);
       article.classList.add('answer-arrival');
-      jump(article,'start');
     }
-    showReview(final.review,scope);
+    showReview(final.review,scope,final.timeline);
     $('followup-actions').classList.remove('hidden');
     if (final.review) {
       selectTab('review');
@@ -609,7 +716,8 @@ export function connectInvestigation() {
       selectTab('timeline');
     }
     const currency = final.text.match(/\b([A-Z]{3}) [\d,.]+ → \1 [\d,.]+/)?.[1];
-    showComparison(final.comparison,currency,final.summary?.periods || '');
+    showComparison(article,final.comparison,currency,final.summary?.periods || '');
+    if (addMessage) jump(article,'start');
     if (final.report_saved) {
       $('download').classList.remove('hidden');
       $('download').href=path(scope,'/report');
@@ -620,8 +728,8 @@ export function connectInvestigation() {
       const card=make('article',undefined,'event');
       const button=make('button','Test this explanation');
       button.addEventListener('click',() => send('Test this explanation for '+event.resource_name,event.change_event_id,scope));
-      card.append(make('strong',event.resource_name+' · '+event.change_type.replaceAll('_',' ').toLowerCase()),
-        make('small',event.timestamp_utc),make('div',event.old_value+' → '+event.new_value),button);
+      card.append(make('strong',event.resource_name+' · '+prettyEnum(event.change_type).toLowerCase()),
+        make('small',formatTime(event.timestamp_utc)),make('div',prettyEnum(event.old_value)+' → '+prettyEnum(event.new_value)),button);
       return card;
     }));
   }
@@ -695,13 +803,26 @@ export function connectInvestigation() {
             $('status').textContent = modelLabel ? 'Investigation saved · '+modelLabel+cost
               : model === 'offline' ? 'Investigation saved · Offline analysis'
               : liveModels ? 'Investigation saved · Live planner unavailable' : 'Investigation saved.';
+          } else if (result.type==='reply') {
+            jump(message(result.text,'assistant',scope),'end');
+            $('status').textContent='';
           } else if (['refused','error'].includes(result.type)) {
             jump(message(result.text,'error',scope),'end');
             $('status').textContent='';
           } else $('status').textContent=result.text;
         }
       }
-    } catch (error) { if (latest===revision) $('status').textContent=error.message; }
+    } catch {
+      if (latest===revision) {
+        $('status').textContent='';
+        const failed = message('The investigation did not finish. TraceIT could not reach the server, or the response was cut off. Check that the server is running, then retry.','error',scope);
+        const retry = make('button','Retry this question');
+        retry.type = 'button';
+        retry.addEventListener('click',() => { failed.remove(); send(text,event_id,scope); });
+        failed.append(retry);
+        jump(failed,'end');
+      }
+    }
     finally {
       if (latest===revision) {
         $('status').removeAttribute('data-busy');
@@ -720,7 +841,8 @@ export function connectInvestigation() {
     $('followup-actions').classList.add('hidden');
     toggleInspector(false);
     $('starter').classList.remove('hidden');
-    $('comparison').classList.add('hidden');
+    lastComparisonKey = '';
+    lastCausesKey = '';
     resetReview();
     selectTab('review');
     $('timeline').replaceChildren();
@@ -739,6 +861,7 @@ export function connectInvestigation() {
       for (const row of data.messages) {
         if (row.role==='assistant') {
           const final=JSON.parse(row.content);
+          if (final.type==='reply') { message(final.text,'assistant',scope); continue; }
           learnSources(final);
           message(final.text,'assistant',scope,final.summary,final);
           display(final,scope,false);

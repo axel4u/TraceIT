@@ -104,6 +104,11 @@ export function initMotion() {
 
   function frame() {
     queued = false;
+    // Scale each waterfall to fit its column, leaving room for the labels that hang past the outer bars.
+    for (const scene of document.querySelectorAll('.summary .wf-scene')) {
+      const stage = scene.querySelector('.wf-stage');
+      if (stage?.offsetWidth) scene.style.setProperty('--fit', Math.min(1, (scene.clientWidth - 96) / stage.offsetWidth).toFixed(3));
+    }
     if (reduced()) {
       root.style.setProperty('--stack-p', '0.55');
       return;
