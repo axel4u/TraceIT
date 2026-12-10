@@ -6,7 +6,9 @@ Layers, outermost first:
    fixture root, another client's ID, environment variables or credentials.
 2. Process isolation. A fresh interpreter with an empty environment, no site packages, a
    temporary working directory, a wall-clock timeout, and (on Windows) a job object that caps
-   memory and forbids child processes. On POSIX, rlimits cap memory, CPU and processes.
+   memory and forbids child processes. On POSIX, rlimits cap memory, CPU, processes and file
+   writes. macOS does not enforce the address-space cap, so there the timeout, CPU cap and
+   audit hook bound the code instead.
 3. Runtime guard. After setup, a CPython audit hook (which code cannot remove) blocks file,
    network, process, import, compile and introspection events.
 4. Static checks. The code is parsed before it runs. Imports outside a small math/data
@@ -250,10 +252,16 @@ def _limit_windows(process):
 
 def _limit_posix():
     import resource
-    resource.setrlimit(resource.RLIMIT_AS, (MEMORY_BYTES, MEMORY_BYTES))
-    resource.setrlimit(resource.RLIMIT_CPU, (TIMEOUT_SECONDS, TIMEOUT_SECONDS))
-    resource.setrlimit(resource.RLIMIT_NPROC, (0, 0))
-    resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+    limits = [(resource.RLIMIT_CPU, TIMEOUT_SECONDS), (resource.RLIMIT_FSIZE, 0),
+              (resource.RLIMIT_NPROC, 0), (resource.RLIMIT_AS, MEMORY_BYTES)]
+    for kind, value in limits:
+        try:
+            resource.setrlimit(kind, (value, value))
+        except (ValueError, OSError):
+            # macOS rejects an address-space cap below the large virtual size every process
+            # reserves, and does not enforce RLIMIT_AS at all. Every other limit is required.
+            if not (sys.platform == "darwin" and kind == resource.RLIMIT_AS):
+                raise
 
 
 def execute(code, data, periods, currency, timezone, *, static_check=True, require_data=True):
@@ -276,7 +284,10 @@ def execute(code, data, periods, currency, timezone, *, static_check=True, requi
         else:
             options["preexec_fn"] = _limit_posix
             options["start_new_session"] = True
-        process = subprocess.Popen(command, **options)
+        try:
+            process = subprocess.Popen(command, **options)
+        except (OSError, subprocess.SubprocessError):
+            raise AnalysisError("The analysis sandbox could not start.") from None
         release = None
         try:
             if os.name == "nt":
