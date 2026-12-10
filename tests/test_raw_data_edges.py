@@ -180,3 +180,19 @@ def test_missing_data_is_reported_as_missing_not_refused(tmp_path):
     for hostile in ("../acme", "ACME"):  # Traversal, and a case variant on case-sensitive disks, stay refused.
         status, event = first_event(root, hostile)
         assert (status, event["type"]) == (403, "refused")
+
+
+@pytest.mark.parametrize("client_id, expected", [
+    ("cpa-fell", "Search cost per conversion fell 75%, from USD 10.00 to USD 2.50. Most of the drop came from A: "
+                 "spend flat, conversions up 300%. No bidding, budget, keyword or URL edits were made"),
+    ("title-case-type", "rose 100%, from USD 5.00 to USD 10.00. Most of the rise came from A: spend flat, "
+                        "conversions down 50%."),
+    ("new-and-paused", "Most of the rise came from Launched: a campaign that started this week."),
+    ("pmax-excluded", "Search cost per conversion was steady: USD 5.00, against USD 5.00 the week before"),
+    ("zero-baseline", "We can't give a reliable cost-per-conversion comparison yet: the baseline week recorded "
+                      "0 Search conversions."),
+])
+def test_client_message_says_what_happened_in_plain_words(http, client_id, expected):
+    final = final_answer(http, client_id)
+    assert expected in final["summary"]["takeaway"]
+    assert expected in final["text"].split("**What to tell the client**")[1]

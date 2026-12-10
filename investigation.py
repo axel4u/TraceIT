@@ -514,6 +514,22 @@ def analysis_line(run, key):
             f"Executed code, filters and row IDs are in the cited evidence; display rounds to 4 decimals. {cite(key)}")
 
 
+def edit_message(run, review):
+    """The client message for an edit whose effect the timing check cannot settle."""
+    edit = review["event"]
+    label = EDIT_LABELS.get(edit["change_type"], edit["change_type"].lower().replace("_", " "))
+    text = (f"The {label} change on {edit['resource_name']} ({short_day(review['event_day'])}) fits the timing, "
+            "but the data can't show what effect it had.")
+    windows = [run.evidence[key] for key in review["before_after"]]
+    if len(windows) == 2 and not any(missing_query_dates(item) for item in windows):
+        before, after = (item["figures"]["total"]["cpa"] for item in windows)
+        if before is not None and after is not None:
+            currency = run.scope.currency
+            text += (f" Its cost per conversion was {currency} {number(before)} before and "
+                     f"{currency} {number(after)} after.")
+    return text
+
+
 def zero_conversion_note(figures):
     """Name the week(s) whose CPA is undefined because no Search conversions were recorded."""
     weeks = [name for name in ("baseline", "current") if not figures[name]["conversions"]]
@@ -540,7 +556,7 @@ def brief_answer(run, review, message, full_answer):
         detail = ("Missing Search dates: " + ", ".join(missing) + "." if missing
                   else zero_conversion_note(figures))
         return dict(headline="Search CPA comparison unavailable", detail=detail+" "+sources,
-                    takeaway="We need complete Search cost and conversion data before quantifying the change. "+sources,
+                    takeaway=unavailable_message(figures)+" "+sources,
                     periods=periods)
 
     baseline = number(figures["baseline"]["cpa"])
@@ -575,10 +591,8 @@ def brief_answer(run, review, message, full_answer):
         verdict = review["verdict"]
         edit = review["event"]
         detail = f"**Edit verdict: {verdict}.** {edit['resource_name']}, {review['event_day']}. {event_source}"
-        takeaway = (
-            "The timing check cannot establish whether the edit drove the change. "
-            if verdict == "cannot be determined" else review["reason"] + " "
-        ) + cite(*review["evidence"])
+        takeaway = (edit_message(run, review) if verdict == "cannot be determined"
+                    else review["reason"]) + " " + cite(*review["evidence"])
     question = message.lower()
     focus_labels = (("keyword", ("**Keyword/device detail",)), ("landing", ("**Landing page detail",)),
                     ("device", ("**Device detail",)), ("outage", ("**Public context", "• **Platform outage")),
@@ -812,29 +826,81 @@ def render(run, timeline, ga, review, drilldowns, public=None, message="", analy
                  for item in run.causes)
     lines.append("**What to tell the client**")
     if current["delta"] is None:
-        lines.append(f"We need complete Search cost and conversion data before quantifying the change. {cite(*ads)}")
+        lines.append(f"{unavailable_message(current)} {cite(*ads)}")
     else:
         lines.append(client_message(run, timeline) + " " + cite(*ads, timeline))
     return "\n\n".join(lines)
 
 
+def short_day(iso):
+    day = date.fromisoformat(iso)
+    return f"{day:%b} {day.day}"
+
+
+def change_words(before, after, noun):
+    """'spend up 12%' / 'conversions down 20%' / 'spend flat', from verified aggregates."""
+    change = percent_change(before, after)
+    if change is None:
+        return None
+    if abs(change) < 1:
+        return f"{noun} flat"
+    return f"{noun} {'up' if change > 0 else 'down'} {abs(change):.0f}%"
+
+
+def unavailable_message(figures):
+    """What to tell the client when the CPA comparison is withheld."""
+    missing = [day for window in figures["coverage"] for day in window]
+    if missing:
+        shown = [short_day(day) for day in missing[:3]] + (["other days"] if len(missing) > 3 else [])
+        days = shown[0] if len(shown) == 1 else ", ".join(shown[:-1]) + " and " + shown[-1]
+        reason = f"Search data is missing for {days}"
+    else:
+        note = zero_conversion_note(figures).split(",")[0].rstrip(".")
+        reason = note[0].lower() + note[1:]
+    return (f"We can't give a reliable cost-per-conversion comparison yet: {reason}. "
+            "We'll share the comparison once the data is complete.")
+
+
+EDIT_WORDS = {"Bidding changes": "bidding", "Budget changes": "budget",
+              "Keyword and ad edits": "keyword or ad", "Final URL edits": "landing-page URL"}
+
+
 def client_message(run, timeline):
-    """The plain-language message for the client, built only from verified figures and findings."""
+    """The message for the client, in plain words, built only from verified figures and findings."""
     figures = run.comparison["figures"]
     currency = run.scope.currency
-    moved = (f"Search CPA moved from {currency} {number(figures['baseline']['cpa'])} to "
-             f"{currency} {number(figures['current']['cpa'])} ({number(figures['percent'],True)}%).")
+    old, new, percent = figures["baseline"]["cpa"], figures["current"]["cpa"], figures["percent"]
+    if percent is not None and abs(percent) < MATERIAL_PERCENT:
+        return (f"Search cost per conversion was steady: {currency} {number(new)}, against {currency} "
+                f"{number(old)} the week before ({number(percent, True)}%). That is under the {percent_label()} "
+                "we treat as a material weekly move, so there is no material change to explain.")
+    verb = "rose" if figures["delta"] > 0 else "fell"
+    moved = (f"Search cost per conversion {verb} {abs(percent):.0f}%, from {currency} {number(old)} "
+             f"to {currency} {number(new)}.")
     tracking = run.notes["measurement"]
     if tracking:
         edit = tracking[0]["event"]
         label = EDIT_LABELS.get(edit["change_type"], "conversion tracking")
-        return (f"{moved} {label[0].upper()+label[1:]} changed on {event_day(edit, run.scope.timezone)}, so the two weeks "
-                "are not measured the same way. We are confirming how much of the change is measurement before "
-                "attributing it to campaign performance.")
-    if figures["percent"] is not None and abs(figures["percent"]) < MATERIAL_PERCENT:
-        return (f"{moved} That is below the {percent_label()} threshold we treat as a material weekly "
-                "move, so performance was broadly stable and there is no material change to explain.")
-    leading = figures["contributions"][0]
-    return (f"{moved} {leading['name']} had the largest measured impact ({currency} "
-            f"{number(leading['contribution'],True)} per conversion). We're checking whether edits, conversion "
-            "lag, or other factors explain the movement.")
+        return (f"{moved} The two weeks are not measured the same way: {label} changed on "
+                f"{short_day(event_day(edit, run.scope.timezone))}, so part of this may be how conversions "
+                "are counted, not performance. We'll confirm a like-for-like figure first.")
+    lead = figures["contributions"][0]
+    share = lead["contribution"] / figures["delta"] if figures["delta"] else 0
+    a, b = lead["baseline"], lead["current"]
+    if not a["cost"] and not a["conversions"]:
+        how = "a campaign that started this week"
+    elif not b["cost"] and not b["conversions"]:
+        how = "a campaign that stopped running"
+    else:
+        how = ", ".join(part for part in (change_words(a["cost"], b["cost"], "spend"),
+                                             change_words(a["conversions"], b["conversions"], "conversions")) if part)
+    driver = (f"{'Most' if share >= .5 else 'The largest share'} of the {'rise' if verb == 'rose' else 'drop'} "
+              f"came from {lead['name']}" + (f": {how}." if how else "."))
+    edits = [EDIT_WORDS[c["cause"]] for c in run.causes
+             if c["cause"] in EDIT_WORDS and c["label"] != "ruled out"]
+    if edits:
+        kinds = edits[0] if len(edits) == 1 else ", ".join(edits[:-1]) + " and " + edits[-1]
+        context = f"{kinds[0].upper() + kinds[1:]} edits fall in the same weeks; the data can't yet show if they caused it."
+    else:
+        context = "No bidding, budget, keyword or URL edits were made in these weeks."
+    return f"{moved} {driver} {context}"

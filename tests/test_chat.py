@@ -49,7 +49,8 @@ def test_reference_and_reuse(tmp_path):
     brief=answer["summary"]
     assert "12.94" in brief["headline"] and "17.79" in brief["headline"]
     assert "2.79" in brief["detail"] and "Search - Generic" in brief["detail"]
-    assert sum(len(brief[field].split()) for field in ("headline","detail","takeaway")) < 65
+    # Short enough to read at a glance; the takeaway is a complete message the client can be sent as is.
+    assert sum(len(brief[field].split()) for field in ("headline","detail","takeaway")) < 80
     comparison=answer["comparison"]["figures"]
     assert comparison["baseline"]["cpa"]==pytest.approx(REF["baseline_cpa"])
     assert comparison["current"]["cpa"]==pytest.approx(REF["current_cpa"])
