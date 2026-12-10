@@ -24,8 +24,7 @@ URGENCY = {"Fix data first": 0, "Check tracking": 1, "Investigate": 2, "Cannot c
 
 
 def clients(tools):
-    root = tools.root
-    return sorted(p.name for p in root.iterdir() if (p / "meta.json").is_file()) if root.is_dir() else []
+    return tools.clients()
 
 
 def client_row(tools, client_id):

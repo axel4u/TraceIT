@@ -116,8 +116,32 @@ function Intro() {
           <section className="board hidden" id="board" aria-labelledby="board-title">
             <div className="board-head">
               <h2 id="board-title">This week across clients</h2>
-              <a id="digest" href="/board/digest" className="download">Monday digest</a>
+              <span className="board-links">
+                <a id="digest" href="/board/digest" className="download">Monday digest</a>
+                <button type="button" id="add-client" className="download link-button" aria-expanded="false" aria-controls="importer">Add a client</button>
+              </span>
             </div>
+            <form className="importer hidden" id="importer" aria-label="Add a client">
+              <p className="board-note">Google Ads campaign, keyword and change history reports, GA4 source/medium and landing-page reports with Date added, TraceIT JSON files, or a zip of one client folder. Each file converts exactly or is refused with the reason.</p>
+              <label className="drop" id="drop">
+                <input type="file" id="import-files" multiple accept=".csv,.tsv,.txt,.json,.zip" />
+                <span id="drop-text">Choose or drop files</span>
+              </label>
+              <div className="import-fields">
+                <label>Client ID <Input id="imp-client_id" placeholder="new-client" maxLength={60} /></label>
+                <label>Name <Input id="imp-client_name" maxLength={120} /></label>
+                <label>Currency <Input id="imp-currency" placeholder="USD" maxLength={3} /></label>
+                <label>Timezone <Input id="imp-timezone" placeholder="Europe/London" maxLength={64} /></label>
+                <label>Ads customer ID <Input id="imp-google_ads_customer_id" placeholder="123-456-7890" maxLength={20} /></label>
+                <label>GA4 property <Input id="imp-ga4_property" placeholder="properties/123456" maxLength={40} /></label>
+              </div>
+              <p className="board-note">Leave fields empty when a zip or meta.json supplies them.</p>
+              <div className="import-actions">
+                <Button type="submit" variant="outline" id="import-check">Check files</Button>
+                <Button type="button" className="primary hidden" id="import-confirm">Add client</Button>
+              </div>
+              <div id="import-result" className="import-result" role="status" />
+            </form>
             <p className="board-note" id="board-note">Verified offline, most urgent first. No AI is used for this list.</p>
             <ol id="board-rows" className="board-rows" />
             <details className="live-plan" id="live-plan">

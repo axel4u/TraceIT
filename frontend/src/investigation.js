@@ -980,7 +980,8 @@ export function connectInvestigation() {
       const response = await fetch('/board');
       if (!response.ok) return;
       const {clients} = await response.json();
-      if (!clients.length) return;
+      $('board').classList.remove('hidden');
+      if (!clients.length) { $('board-rows').replaceChildren(make('li','No clients yet. Add one with your exports.','board-note')); return; }
       $('board-rows').replaceChildren(...clients.map(row => {
         const item = make('li', undefined, 'board-row');
         if (row.urgency <= 2) item.dataset.urgent = '';
@@ -1048,6 +1049,71 @@ export function connectInvestigation() {
     parts.push(limits);
     body.replaceChildren(...parts);
   }
+  // Add a client: convert and check the files, show what was found, add only on confirm.
+  const IMPORT_FIELDS = ['client_id','client_name','currency','timezone','google_ads_customer_id','ga4_property'];
+  let importToken = null, importFiles = [];
+  $('add-client').addEventListener('click', () => {
+    const open = $('importer').classList.toggle('hidden') === false;
+    $('add-client').setAttribute('aria-expanded', String(open));
+    if (open) $('imp-client_id').focus();
+  });
+  const pickFiles = files => {
+    importFiles = [...files];
+    importToken = null;
+    $('import-confirm').classList.add('hidden');
+    $('drop-text').textContent = importFiles.length ? importFiles.map(f => f.name).join(', ') : 'Choose or drop files';
+  };
+  $('import-files').addEventListener('change', event => pickFiles(event.target.files));
+  for (const name of ['dragenter','dragover']) $('drop').addEventListener(name, event => { event.preventDefault(); $('drop').dataset.over = ''; });
+  for (const name of ['dragleave','drop']) $('drop').addEventListener(name, () => delete $('drop').dataset.over);
+  $('drop').addEventListener('drop', event => { event.preventDefault(); pickFiles(event.dataTransfer.files); });
+  const base64 = file => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+  $('importer').addEventListener('submit', async event => {
+    event.preventDefault();
+    const out = $('import-result');
+    if (!importFiles.length) { out.replaceChildren(make('p','Choose the files first.','import-error')); return; }
+    out.replaceChildren(make('p','Checking…'));
+    const client = Object.fromEntries(IMPORT_FIELDS.map(key => [key, $('imp-'+key).value.trim()]));
+    const files = await Promise.all(importFiles.map(async file => ({name:file.name, content:await base64(file)})));
+    const response = await fetch('/imports/preview',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({client, files})});
+    const result = response.ok ? await response.json() : {ok:false, error:'The upload was too large or malformed.'};
+    if (!result.ok) { out.replaceChildren(make('p','Not added: '+result.error,'import-error')); return; }
+    importToken = result.token;
+    for (const key of IMPORT_FIELDS) if (!$('imp-'+key).value) $('imp-'+key).value = result.client[key] || '';
+    const row = result.row;
+    const headline = make('p');
+    headline.append(make('strong', result.client.client_name+' ('+result.client.client_id+'): '+row.status), document.createTextNode('. '+row.reason+'.'));
+    const files_ = make('table');
+    const head = make('tr'); head.append(...['File','From','Rows','Dates'].map(t => make('th', t)));
+    files_.append(head, ...result.files.map(f => {
+      const tr = make('tr');
+      tr.append(make('td', f.file), make('td', f.source), make('td', String(f.rows)), make('td', f.first ? f.first+' to '+f.last : '—'));
+      return tr;
+    }));
+    const notes = make('ul');
+    notes.append(...[...result.checks, ...result.warnings].map(text => make('li', text)));
+    const parts = [headline, files_, notes];
+    if (row.takeaway) parts.push(make('p', 'Preview of the answer: '+row.takeaway));
+    out.replaceChildren(...parts);
+    $('import-confirm').classList.remove('hidden');
+  });
+  $('import-confirm').addEventListener('click', async () => {
+    if (!importToken) return;
+    const response = await fetch('/imports/'+importToken+'/confirm',{method:'POST'});
+    const out = $('import-result');
+    if (!response.ok) { out.replaceChildren(make('p','Not added: '+((await response.json()).detail || 'try again')+'.','import-error')); return; }
+    const {client_id} = await response.json();
+    importToken = null;
+    $('import-confirm').classList.add('hidden');
+    out.replaceChildren(make('p','Added '+client_id+'. It is on the board above; select Investigate to start.'));
+    loadBoard();
+  });
   $('live-plan').addEventListener('toggle', () => { if ($('live-plan').open) showLivePlan(); });
   $('live-client').addEventListener('change', showLivePlan);
   $('sample').onclick=()=>send('Why did Search cost per conversion rise last week, and what should I tell the client?');

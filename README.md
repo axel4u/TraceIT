@@ -40,7 +40,7 @@ Open http://localhost:8080. Without an API key, TraceIT runs in free offline mod
 4. **See the client draft.** Ask “Draft the explanation for this week’s client report.” Every figure in it is cited. A reviewer then approves it or requests changes with a note; the downloaded draft carries the decision, the reviewer and a hash of the exact draft reviewed, so a later draft is never shown as approved.
 5. **Check the numbers without TraceIT.** Select **Reproduce figures** to download a short Python script with the cited rows embedded. It recomputes the CPA, the change and every campaign's contribution, efficiency and mix with plain arithmetic, and exits non-zero if any published figure differs.
 6. **Try other clients.** In **Settings**, choose **New investigation** for `globex`, where a conversion-counting change makes the two weeks incomparable, and `initech`, where nothing material changed and TraceIT corrects the “why did it rise” premise.
-7. **Use your own data.** Run `python check_fixtures.py C:\path\to\fixtures` to validate the files and see which weeks “last week” will compare. Then set `FIXTURES_DIR` to that folder and restart.
+7. **Use your own data.** On the start screen, select **Add a client** and drop Google Ads and GA4 exports, TraceIT JSON files, or a zip of one client folder. TraceIT shows what it found and a preview of the answer, and adds the client only when you confirm. From the command line, `python check_fixtures.py C:\path\to\fixtures` validates a whole fixture folder; set `FIXTURES_DIR` to it and restart.
 8. **Ask something new.** With `LLM_API_KEY` set, ask a question the built-in checks do not cover, such as “What was ROAS by device last week?” The model writes Python that runs in a sandbox, and its result and code are cited. Offline, TraceIT says plainly what it cannot answer.
 
 To check correctness yourself, run `python -m pytest` and `python -m evals.scorecard`. The scorecard recalculates every figure independently, including on altered copies of the fixtures with shifted dates, missing days, zero conversions and other currencies.
@@ -140,6 +140,29 @@ fixtures/
 TraceIT checks the fixture schema, account IDs, currency, timezone, unique row IDs, expected row grain, and numeric fields before aggregation. A missing Search date suppresses the period CPA comparison, and a missing paid Google date suppresses the GA4 cross-check. Supply Ads cost in account currency as specified by the fixture schema. A correctly formatted file can still contain upstream reporting errors, so reconcile exported totals against the source.
 
 The scope is assigned at session creation and follows the session ID. This is a localhost fixture app. A deployed version would require authenticated users and server-side account entitlements before sessions can be created or read.
+
+## Add a client from Google exports
+
+**Add a client** on the start screen accepts the files people already have, with no API access:
+
+| File | Where it comes from | Columns TraceIT needs |
+|---|---|---|
+| Campaign report | Google Ads, Campaigns, segmented by Day and Device, downloaded as CSV | Day, Campaign, Campaign ID, Campaign type, Device, Impr., Clicks, Cost, Conversions, Conv. value (impression share columns optional) |
+| Keyword report | Google Ads, Search keywords, segmented by Day and Device | Day, Campaign, Campaign ID, Ad group, Keyword, Match type, Device, and the same metrics |
+| Change history | Google Ads, Change history, downloaded | Date & time, Campaign, Changes (User optional) |
+| Traffic acquisition | GA4, Session source / medium with Date as a secondary dimension | Session source / medium, Date, Sessions, Key events, Purchase revenue |
+| Landing page | GA4, Landing page with Session source / medium and Date | the above plus Landing page + query string |
+
+TraceIT JSON files and a zip of one client folder work too, and the two kinds can be mixed. The rule is exact or refused:
+
+- **Checksums.** Google Ads reports end with Total rows. The imported rows must add up to one of them, or the import stops and says which figure differs and by how much.
+- **Columns by name.** Only Google's column names are matched. A missing column stops the import and names it.
+- **Number and date formats from the file itself.** `1,234.56` and `1.234,56` both work, as do UTF-8 and UTF-16 files and comma, semicolon or tab separators. A file whose numbers or day/month dates could be read two ways is refused.
+- **Currency.** A Currency code column that disagrees with the client's currency is refused. An empty impression share (`--`) stays unknown rather than becoming 0.
+- **Change history** text becomes TraceIT's edit types (bid strategy, target, budget, max CPC, final URL, keyword added or paused, ad copy, conversion counting and attribution). Anything else is kept as an Other change and counted in the preview, never dropped. Unlike the live API, the change history download includes conversion-action edits.
+- **Then the usual checks.** The converted files go through the same validation as fixtures (`check_fixtures.py`), the preview shows rows and dates per file, warnings and the answer TraceIT would give, and nothing is added until you confirm. Imported clients are stored in `work/uploads` (or `TRACEIT_UPLOADS`), never in the fixture folder, and an existing client ID is refused.
+
+`tests/test_imports.py` writes Acme's data out as Google-style exports, in US CSV and in European UTF-16 with decimal commas, imports them and checks that every campaign value and the whole answer match the fixture files. It also covers a tampered total, a missing column, a wrong currency, ambiguous numbers and dates, and zip paths. The layouts follow Google's documentation; they have not been tried on a real export.
 
 ## Live Google data (connector-ready)
 

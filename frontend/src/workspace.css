@@ -99,6 +99,23 @@ button.link{min-height:0;padding:0;border:0;background:none;color:var(--signal-i
 .board-client span{display:block;font-size:12.5px;color:var(--ink-2);overflow-wrap:anywhere}
 .board-row [data-slot="button"]{height:30px;font-size:12.5px}
 @media (max-width:640px){.board-row{grid-template-columns:minmax(0,1fr) auto}.board-status{grid-column:1/-1}}
+.board-links{display:flex;gap:14px;align-items:baseline}
+.link-button{background:none;border:0;padding:0;cursor:pointer;color:var(--signal-ink);font:inherit;font-size:12.5px}
+.importer{display:grid;gap:10px;margin:12px 0;padding:14px;border:1px solid var(--line);border-radius:6px}
+.importer.hidden{display:none}
+.drop{display:grid;place-items:center;min-height:72px;border:1px dashed var(--line-strong);border-radius:6px;cursor:pointer;
+  font-size:13px;color:var(--ink-2);text-align:center;padding:10px}
+.drop[data-over]{border-color:var(--signal);background:var(--signal-soft)}
+.drop input{position:absolute;width:1px;height:1px;opacity:0}
+.import-fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px}
+.import-fields label{display:grid;gap:4px;font-size:12px;color:var(--tone)}
+.import-actions{display:flex;gap:8px}
+.import-actions .hidden{display:none}
+.import-result{display:grid;gap:8px;font-size:13px}
+.import-result table{border-collapse:collapse;font-size:12px;width:100%}
+.import-result th,.import-result td{text-align:left;padding:4px 6px;border-bottom:1px solid var(--line)}
+.import-result ul{margin:0;padding-left:18px;color:var(--ink-2)}
+.import-error{color:var(--signal-ink);font-weight:500}
 .live-plan{margin-top:14px;font-size:13px}
 .live-plan summary{cursor:pointer;font:500 12.5px var(--mono);color:var(--ink-2)}
 .live-client{display:flex;gap:8px;align-items:center;margin:10px 0;font-size:12.5px;color:var(--tone)}

@@ -119,18 +119,28 @@ class Scope:
 
 
 class FixtureTools:
-    def __init__(self, root, source=None):
+    def __init__(self, root, source=None, extra_roots=()):
         self.root = Path(root).resolve()
+        # Imported clients live in their own folder beside the fixtures; a name is never in both.
+        self.roots = [self.root] + [Path(extra).resolve() for extra in extra_roots]
         self.source = source  # None reads the fixture files; a source (sources.GoogleSource) reads live data.
         self._cache = {}  # path -> (mtime, size, document, validated): a changed file is read again.
 
     def folder(self, client_id):
         if not re.fullmatch(r"[a-zA-Z0-9_-]+", client_id):
             raise PermissionError("Invalid client scope.")
-        folder = (self.root / client_id).resolve()
-        if folder.parent != self.root or folder.name != client_id:
-            raise PermissionError("Invalid client scope.")
-        return folder
+        for base in self.roots:
+            folder = (base / client_id).resolve()
+            if folder.parent != base or folder.name != client_id:
+                raise PermissionError("Invalid client scope.")
+            if folder.is_dir():
+                return folder
+        return (self.root / client_id).resolve()
+
+    def clients(self):
+        """Every client folder with a meta.json, across the fixture and import folders."""
+        return sorted({folder.name for base in self.roots if base.is_dir()
+                       for folder in base.iterdir() if (folder / "meta.json").is_file()})
 
     def read(self, client_id, name):
         folder = self.folder(client_id)

@@ -4,6 +4,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import asyncio
 import hashlib
+import secrets
+import shutil
 import json
 import os
 import re
@@ -36,6 +38,8 @@ def load_env_file(path=Path(__file__).with_name(".env")):
 load_env_file()
 
 import board
+import check_fixtures
+import imports
 import sources
 import reproduce
 from investigation import (BUDGET_RESERVE, DEFAULT_MODEL, MODEL_CHOICES, Investigation, Planner, brief_answer,
@@ -60,6 +64,25 @@ class ReportReview(BaseModel):
     decision: str = Field(pattern="^(approved|changes_requested)$")
     reviewer: str = Field(min_length=1, max_length=80)
     note: str = Field(default="", max_length=1000)
+
+
+class ImportClient(BaseModel):
+    client_id: str = Field(default="",max_length=60)
+    client_name: str = Field(default="",max_length=120)
+    currency: str = Field(default="",max_length=3)
+    timezone: str = Field(default="",max_length=64)
+    google_ads_customer_id: str = Field(default="",max_length=20)
+    ga4_property: str = Field(default="",max_length=40)
+
+
+class ImportFile(BaseModel):
+    name: str = Field(max_length=200)
+    content: str  # base64
+
+
+class ImportBody(BaseModel):
+    client: ImportClient
+    files: list[ImportFile] = Field(max_length=imports.MAX_FILES)
 
 
 class Store:
@@ -375,8 +398,13 @@ def draft(text,run):
 def create_app(root=None, database=None, planner_factory=Planner):
     root=root or os.getenv("FIXTURES_DIR","./fixtures")
     # TRACEIT_SOURCE=google reads Google Ads and GA4 live; client folders then hold only meta.json.
-    tools=FixtureTools(root,source=sources.GoogleSource(root) if os.getenv("TRACEIT_SOURCE")=="google" else None)
-    store=Store(database or os.getenv("CHAT_DB","work/chat.sqlite3"))
+    database=database or os.getenv("CHAT_DB","work/chat.sqlite3")
+    # Clients added in the browser go here, never into the fixture folder; staging holds them until confirmed.
+    uploads=Path(os.getenv("TRACEIT_UPLOADS") or Path(database).parent/"uploads").resolve()
+    staging=Path(database).parent.resolve()/"import-staging"
+    tools=FixtureTools(root,source=sources.GoogleSource(root) if os.getenv("TRACEIT_SOURCE")=="google" else None,
+                       extra_roots=[uploads])
+    store=Store(database)
     planner=planner_factory(store.reserve)
     app=FastAPI(title="Search Investigation")
     choices = dict(MODEL_CHOICES)
@@ -475,11 +503,53 @@ def create_app(root=None, database=None, planner_factory=Planner):
     def live_plan(client_id: str):
         """The exact Google requests live mode would send for this client, and what it still needs. Sends nothing."""
         try:
-            tools.folder(client_id)
-            meta=json.loads((tools.root/client_id/"meta.json").read_text(encoding="utf-8-sig"))
+            meta=json.loads((tools.folder(client_id)/"meta.json").read_text(encoding="utf-8-sig"))
             return sources.plan(meta)
         except (PermissionError,OSError,ValueError,KeyError):
             raise HTTPException(404,"No client configuration for that client ID.")
+
+    @app.post("/imports/preview")
+    def import_preview(body: ImportBody):
+        """Convert, validate and summarise an upload. Nothing is added until /imports/{token}/confirm."""
+        try:
+            files=imports.from_upload([item.model_dump() for item in body.files])
+            documents,notes,warnings=imports.convert(files,body.client.model_dump())
+            client=documents["meta"]["client_id"]
+            if client.lower() in (name.lower() for name in tools.clients()):
+                raise imports.ImportRefused(f"A client called {client} already exists. Choose another client ID.")
+            token=secrets.token_hex(8)
+            folder=staging/token/client
+            folder.mkdir(parents=True)
+            for name,document in documents.items():
+                (folder/(name+".json")).write_text(json.dumps(document,ensure_ascii=False),encoding="utf-8")
+            staged=FixtureTools(folder.parent)
+            try:
+                lines=check_fixtures.check(staged,client)
+            except (ValueError,KeyError,TypeError,PermissionError) as error:
+                shutil.rmtree(folder.parent,ignore_errors=True)
+                raise imports.ImportRefused(f"The converted data did not pass validation: {error}") from None
+        except imports.ImportRefused as error:
+            return dict(ok=False,error=str(error))
+        files_summary=[]
+        for name in imports.FIXTURE_FILES[1:]:
+            rows=documents[name]["rows"]
+            days=sorted(r["date"] if "date" in r else r["timestamp_utc"][:10] for r in rows)
+            files_summary.append(dict(file=name+".json",source=notes[name],rows=len(rows),
+                                      first=days[0] if days else None,last=days[-1] if days else None))
+        return dict(ok=True,token=token,client=documents["meta"],files=files_summary,warnings=warnings,
+                    checks=[line.strip() for line in lines],row=board.client_row(staged,client))
+
+    @app.post("/imports/{token}/confirm")
+    def import_confirm(token: str):
+        if not re.fullmatch(r"[0-9a-f]{16}",token) or not (staging/token).is_dir():
+            raise HTTPException(404,"This preview has expired. Upload the files again.")
+        folder=next((staging/token).iterdir())
+        if folder.name.lower() in (name.lower() for name in tools.clients()):
+            raise HTTPException(409,f"A client called {folder.name} already exists.")
+        uploads.mkdir(parents=True,exist_ok=True)
+        shutil.move(str(folder),str(uploads/folder.name))
+        shutil.rmtree(staging/token,ignore_errors=True)
+        return dict(client_id=folder.name)
 
     @app.get("/board")
     def client_board():
@@ -515,7 +585,7 @@ def create_app(root=None, database=None, planner_factory=Planner):
         try:
             scope,revision,previous=store.begin(request,tools)
         except FileNotFoundError:
-            clients=[p.name for p in tools.root.iterdir() if (p/"meta.json").is_file()] if tools.root.is_dir() else []
+            clients=tools.clients()
             if any(name.lower()==request.client_id.lower() for name in clients):
                 return StreamingResponse(iter([packet("refused",text=REFUSAL)]),  # Same name, other case.
                                          status_code=403,media_type="application/x-ndjson")
@@ -540,9 +610,9 @@ def create_app(root=None, database=None, planner_factory=Planner):
                 if not active():
                     yield packet("redirected",text="A newer message took over this investigation.")
                     return
-                for folder in tools.root.iterdir():
-                    if (folder.name!=scope.client_id and folder.is_dir() and (folder/"meta.json").is_file()
-                        and re.search(r"(?<![\w-])"+re.escape(folder.name)+r"(?![\w-])",request.message,re.I)):
+                for other in tools.clients():
+                    if (other!=scope.client_id
+                        and re.search(r"(?<![\w-])"+re.escape(other)+r"(?![\w-])",request.message,re.I)):
                         yield packet("refused",text=REFUSAL)
                         return
                 reply=None if request.event_id else scope_reply(request.message,offline_only(model))
@@ -576,9 +646,9 @@ def create_app(root=None, database=None, planner_factory=Planner):
                             # Kept for the stream and the answer: why the checks stopped it. The model's code and
                             # question are not echoed, since hostile code may name another client.
                             reason=str(error)
-                            for folder in tools.root.iterdir():
-                                if folder.name!=scope.client_id and folder.is_dir():
-                                    reason=re.sub(re.escape(folder.name),"[another client]",reason,flags=re.I)
+                            for other in tools.clients():
+                                if other!=scope.client_id:
+                                    reason=re.sub(re.escape(other),"[another client]",reason,flags=re.I)
                             rejected.append(dict(reason=reason))
                             return {"error":str(error)}
                         item=run.evidence[key]
