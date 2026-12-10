@@ -119,8 +119,9 @@ class Scope:
 
 
 class FixtureTools:
-    def __init__(self, root):
+    def __init__(self, root, source=None):
         self.root = Path(root).resolve()
+        self.source = source  # None reads the fixture files; a source (sources.GoogleSource) reads live data.
         self._cache = {}  # path -> (mtime, size, document, validated): a changed file is read again.
 
     def folder(self, client_id):
@@ -133,6 +134,13 @@ class FixtureTools:
 
     def read(self, client_id, name):
         folder = self.folder(client_id)
+        if self.source is not None:
+            # Same scope check, same validation and caching contract: only where the document comes from changes.
+            document = self.source.read(client_id, name)
+            key = ("source", client_id, name)
+            if key not in self._cache or self._cache[key][2] is not document:
+                self._cache[key] = (None, None, document, set())
+            return document
         path = (folder / (name + ".json")).resolve()
         if path.parent != folder or path.name != name + ".json":
             raise PermissionError("Invalid fixture path.")

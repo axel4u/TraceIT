@@ -120,6 +120,11 @@ function Intro() {
             </div>
             <p className="board-note" id="board-note">Verified offline, most urgent first. No AI is used for this list.</p>
             <ol id="board-rows" className="board-rows" />
+            <details className="live-plan" id="live-plan">
+              <summary>Connect live Google data: the exact requests</summary>
+              <label className="live-client">Client <select id="live-client" /></label>
+              <div id="live-body" className="live-body" />
+            </details>
           </section>
           <p className="scroll-hint">How answers are checked <span aria-hidden>↓</span></p>
         </div>

@@ -141,6 +141,28 @@ TraceIT checks the fixture schema, account IDs, currency, timezone, unique row I
 
 The scope is assigned at session creation and follows the session ID. This is a localhost fixture app. A deployed version would require authenticated users and server-side account entitlements before sessions can be created or read.
 
+## Live Google data (connector-ready)
+
+TraceIT reads every client document through one method, so the fixture files can be swapped for Google Ads and GA4 without touching the investigation. `sources.py` builds the same six documents from the Google Ads API (GAQL over REST) and the GA4 Data API, and hands them to the same validation, scope checks, verification and answers. Each client folder then holds only `meta.json`: the IDs, currency and timezone an agency configures per client.
+
+On the start screen, **Connect live Google data** shows, for any client, the exact request TraceIT would send for each file (URL, GAQL query or GA4 report body, and the 28-day window), which credentials are missing, and the known limits. Nothing is sent. To go live, set the four credentials below and start TraceIT with `TRACEIT_SOURCE=google`.
+
+| Variable | What it is |
+|---|---|
+| `GOOGLE_ADS_DEVELOPER_TOKEN` | Google Ads API developer token. A test token works on test accounts; live accounts need Google's approval. |
+| `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | An OAuth client from a Google Cloud project. |
+| `GOOGLE_OAUTH_REFRESH_TOKEN` | Granted the `adwords` and `analytics.readonly` scopes. |
+| `GOOGLE_ADS_LOGIN_CUSTOMER_ID` | Optional: the manager (MCC) account, when access goes through one. |
+| `GOOGLE_ADS_API_VERSION` | Default `v22`. Set it to a version Google currently supports. |
+
+What is and is not proven: `tests/test_sources.py` serves Acme's data from a mock of the three Google endpoints, in the response shape Google's API reference documents (streamed GAQL batches, cost in micros, camelCase fields, change times in the account's timezone, GA4 `YYYYMMDD` dates). Live mode then gives the same CPA, contributions, efficiency and mix split and edit timestamps as the files, reuses one OAuth token, and shows a Google refusal as an error instead of an answer. It has not been run against a real Google account.
+
+Known limits, also shown in the panel:
+
+- Google Ads change history (`change_event`) does not list conversion actions among its resource types, so conversion counting and attribution edits, like Globex's, are not visible in live mode. The Ads-versus-GA4 gap check still flags the shift in measurement.
+- `change_event` keeps 30 days and returns at most 10,000 rows per query; TraceIT asks for 28 days.
+- Changes TraceIT cannot classify are kept as `OTHER` with the fields that changed, never dropped.
+
 ## Sandboxed analysis for unanticipated questions
 
 When the standard checks cannot answer a question, the model can call `run_analysis` with Python code. The code never touches files directly. `sandbox.py` enforces these layers in code:

@@ -36,6 +36,7 @@ def load_env_file(path=Path(__file__).with_name(".env")):
 load_env_file()
 
 import board
+import sources
 import reproduce
 from investigation import (BUDGET_RESERVE, DEFAULT_MODEL, MODEL_CHOICES, Investigation, Planner, brief_answer,
                            budget_status, is_measurement_edit, public_context, render)
@@ -372,7 +373,9 @@ def draft(text,run):
 
 
 def create_app(root=None, database=None, planner_factory=Planner):
-    tools=FixtureTools(root or os.getenv("FIXTURES_DIR","./fixtures"))
+    root=root or os.getenv("FIXTURES_DIR","./fixtures")
+    # TRACEIT_SOURCE=google reads Google Ads and GA4 live; client folders then hold only meta.json.
+    tools=FixtureTools(root,source=sources.GoogleSource(root) if os.getenv("TRACEIT_SOURCE")=="google" else None)
     store=Store(database or os.getenv("CHAT_DB","work/chat.sqlite3"))
     planner=planner_factory(store.reserve)
     app=FastAPI(title="Search Investigation")
@@ -467,6 +470,16 @@ def create_app(root=None, database=None, planner_factory=Planner):
         value=reviewed_report(value,store.reviews(session_id))
         return PlainTextResponse(value,media_type="text/markdown",
                                  headers={"Content-Disposition":'attachment; filename="client-report.md"'})
+
+    @app.get("/live/plan")
+    def live_plan(client_id: str):
+        """The exact Google requests live mode would send for this client, and what it still needs. Sends nothing."""
+        try:
+            tools.folder(client_id)
+            meta=json.loads((tools.root/client_id/"meta.json").read_text(encoding="utf-8-sig"))
+            return sources.plan(meta)
+        except (PermissionError,OSError,ValueError,KeyError):
+            raise HTTPException(404,"No client configuration for that client ID.")
 
     @app.get("/board")
     def client_board():

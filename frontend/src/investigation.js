@@ -1002,10 +1002,54 @@ export function connectInvestigation() {
         item.append(make('span', row.status, 'board-status'), who, open);
         return item;
       }));
+      $('live-client').replaceChildren(...clients.map(row => {
+        const option = make('option', row.name);
+        option.value = row.client_id;
+        return option;
+      }));
       $('board').classList.remove('hidden');
     } catch { /* The board is optional; the chat works without it. */ }
   }
   loadBoard();
+  // Live data plan: what TraceIT would send to Google for this client. The server sends nothing.
+  async function showLivePlan() {
+    const client = $('live-client').value;
+    if (!client) return;
+    const body = $('live-body');
+    const response = await fetch('/live/plan?client_id='+encodeURIComponent(client));
+    if (!response.ok) { body.replaceChildren(make('p','No configuration for this client.')); return; }
+    const plan = await response.json();
+    const state = make('p', plan.active ? 'Live mode is on for this server.'
+      : plan.ready ? 'Credentials are set. Start TraceIT with TRACEIT_SOURCE=google to read these live.'
+      : 'Only credentials are missing. Everything after the request (validation, scope checks, verification, the answer) is the same code that runs on the fixtures.', 'live-state');
+    state.dataset.ready = String(plan.ready);
+    const parts = [state, make('p', 'Window: '+plan.window[0]+' to '+plan.window[1]+', the last 28 full days in the client’s timezone.')];
+    if (plan.missing.length) {
+      parts.push(make('h3','Needed'));
+      const list = make('ul');
+      list.append(...plan.missing.map(item => {
+        const li = make('li');
+        li.append(make('code', item.name), document.createTextNode(': '+item.what));
+        return li;
+      }));
+      parts.push(list);
+    }
+    parts.push(make('h3','Requests, one per file'));
+    for (const request of plan.requests) {
+      const card = make('div', undefined, 'live-request');
+      const head = make('p');
+      head.append(make('strong', request.file), document.createTextNode(' · '+request.api+' · '+request.method+' '+request.url));
+      card.append(head, make('pre', request.body.query || JSON.stringify(request.body, null, 2)));
+      parts.push(card);
+    }
+    parts.push(make('h3','Known limits'));
+    const limits = make('ul');
+    limits.append(...plan.limits.map(text => make('li', text)));
+    parts.push(limits);
+    body.replaceChildren(...parts);
+  }
+  $('live-plan').addEventListener('toggle', () => { if ($('live-plan').open) showLivePlan(); });
+  $('live-client').addEventListener('change', showLivePlan);
   $('sample').onclick=()=>send('Why did Search cost per conversion rise last week, and what should I tell the client?');
   $('draft').onclick=()=>send('Draft the explanation for this week’s client report.');
   $('open').onclick=() => {
