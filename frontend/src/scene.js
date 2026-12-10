@@ -23,7 +23,7 @@ function cuboid(kind, left, bottom, width, height) {
  */
 export function buildWaterfall(figures, currency) {
   const format = new Intl.NumberFormat(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
-  const signed = new Intl.NumberFormat(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'always'});
+  const signed = new Intl.NumberFormat(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero'});
   const steps = [{kind: 'base', name: 'Baseline CPA', value: figures.baseline.cpa, total: true}];
   for (const item of figures.contributions) {
     steps.push({kind: item.contribution >= 0 ? 'up' : 'down', name: item.name, value: item.contribution});

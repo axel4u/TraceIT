@@ -656,8 +656,8 @@ export function connectInvestigation() {
     lastComparisonKey = key;
     const area = make('section',undefined,'summary');
     area.setAttribute('aria-label','Verified Search CPA comparison');
-    const format = new Intl.NumberFormat(undefined, {minimumFractionDigits:2,maximumFractionDigits:2});
-    const signed = new Intl.NumberFormat(undefined, {minimumFractionDigits:2,maximumFractionDigits:2,signDisplay:'always'});
+    const format = new Intl.NumberFormat(undefined, {minimumFractionDigits:2,maximumFractionDigits:2,signDisplay:'negative'});
+    const signed = new Intl.NumberFormat(undefined, {minimumFractionDigits:2,maximumFractionDigits:2,signDisplay:'exceptZero'});
     const money = value => [currency,format.format(value)].filter(Boolean).join(' ');
     const head = make('header',undefined,'summary-head');
     const title = make('div');

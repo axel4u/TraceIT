@@ -4,6 +4,10 @@
 
 Investigate Search cost per conversion with scoped Google Ads and GA4 fixtures. Ask about an edit to open Cause Review, which shows the original change, affected campaign, saved and fresh checks, and limits of the conclusion.
 
+![TraceIT answering why Search CPA rose: the change split by campaign in a waterfall chart](docs/screenshot.png)
+
+<sub>Screenshot uses a fictional demo client, not the interview fixtures.</sub>
+
 ## Run locally
 
 Requires Python 3.11+ and the interview fixtures. The submission package includes them. In a Git clone, extract the private interview fixture archive into the repository root so that `fixtures/acme/meta.json` exists, or point `FIXTURES_DIR` at another dataset with the same layout. Tests run on Windows, macOS and Linux with Python 3.11 and 3.13.
