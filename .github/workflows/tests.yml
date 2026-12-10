@@ -1,0 +1,59 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} · Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      # Same steps as the README: a virtual environment, then requirements.txt only.
+      - name: Install
+        shell: bash
+        run: |
+          python -m venv .venv
+          if [ -f .venv/Scripts/python.exe ]; then PY=.venv/Scripts/python; else PY=.venv/bin/python; fi
+          echo "PY=$PY" >> "$GITHUB_ENV"
+          $PY -m pip install -r requirements.txt
+      # The private interview fixtures are not in the repository, so tests that need them are skipped.
+      - name: Test
+        shell: bash
+        env:
+          LLM_API_KEY: ""
+        run: $PY -m pytest -q -rs
+
+  frontend:
+    name: Frontend build is current
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm --prefix frontend ci
+      - run: npm --prefix frontend run build
+      # FastAPI serves the checked-in build, so it must match the source.
+      - name: Check static/frontend matches the source
+        run: |
+          changes=$(git status --porcelain -- static/frontend)
+          if [ -n "$changes" ]; then echo "$changes"; echo "Rebuild the frontend and commit static/frontend."; exit 1; fi

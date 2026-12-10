@@ -1,16 +1,33 @@
 # TraceIT
 
+[![Tests](https://github.com/axel4u/TraceIT/actions/workflows/tests.yml/badge.svg)](https://github.com/axel4u/TraceIT/actions/workflows/tests.yml)
+
 Investigate Search cost per conversion with scoped Google Ads and GA4 fixtures. Ask about an edit to open Cause Review, which shows the original change, affected campaign, saved and fresh checks, and limits of the conclusion.
 
 ## Run locally
 
-Requires Python 3.11+ and the interview fixtures. The submission package includes them. In a Git clone, extract the private interview fixture archive into the repository root so that `fixtures/acme/meta.json` exists, or point `FIXTURES_DIR` at another dataset with the same layout.
+Requires Python 3.11+ and the interview fixtures. The submission package includes them. In a Git clone, extract the private interview fixture archive into the repository root so that `fixtures/acme/meta.json` exists, or point `FIXTURES_DIR` at another dataset with the same layout. Tests run on Windows, macOS and Linux with Python 3.11 and 3.13.
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.txt
 .\.venv\Scripts\python -m uvicorn app:app --host 127.0.0.1 --port 8080
 ```
+
+On macOS or Linux, use `.venv/bin/python` in place of `.\.venv\Scripts\python`.
+
+## Five-minute tour
+
+Open http://localhost:8080. Without an API key, TraceIT runs in free offline mode, which covers every step below except the last one.
+
+1. **Find the driver.** Select **Investigate last week’s Search CPA**. Acme’s Search CPA rose from USD 12.94 to USD 17.79. The chart splits the change by campaign, and every cause checked is labelled supported, ruled out or cannot be determined. Click any source label to see the rows and calculation behind a figure.
+2. **Test an explanation.** Ask “Was it Tuesday’s bidding change?” Cause Review compares the campaign before and after the edit, lists other edits in the same week, and says how far the data can support the conclusion.
+3. **See the client draft.** Ask “Draft the explanation for this week’s client report.” and download the draft. Every figure in it is cited.
+4. **Try other clients.** In **Settings**, choose **New investigation** for `globex`, where a conversion-counting change makes the two weeks incomparable, and `initech`, where nothing material changed and TraceIT corrects the “why did it rise” premise.
+5. **Use your own data.** Run `python check_fixtures.py C:\path\to\fixtures` to validate the files and see which weeks “last week” will compare. Then set `FIXTURES_DIR` to that folder and restart.
+6. **Ask something new.** With `LLM_API_KEY` set, ask a question the built-in checks do not cover, such as “What was ROAS by device last week?” The model writes Python that runs in a sandbox, and its result and code are cited. Offline, TraceIT says plainly what it cannot answer.
+
+To check correctness yourself, run `python -m pytest` and `python -m evals.scorecard`. The scorecard recalculates every figure independently, including on altered copies of the fixtures with shifted dates, missing days, zero conversions and other currencies.
 
 To use a live model, create `.env` from `.env.example` and add your `LLM_API_KEY`; TraceIT reads it at startup. Open http://localhost:8080. Use **Investigate last week’s Search CPA**, click a source beside CPA, then select **Review the Dec 1 bidding strategy edit**. That button always offers a real edit from the timeline, ranked by likely impact: tracking, then bidding, then budget. Open an edit from the timeline with **Test this explanation**. Select **Draft report** and download the draft. In **Settings**, change the client ID to `globex` while keeping the session ID, then send a message to see the permission refusal.
 
