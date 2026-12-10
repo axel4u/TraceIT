@@ -30,7 +30,10 @@ MODEL_CHOICES = (
 )
 DEFAULT_MODEL = "gpt-4.1-mini"
 METHOD = ("(campaign spend change − baseline account CPA × campaign conversion change)"
-          " / current account Search conversions. CPA = SUM(cost) / SUM(conversions).")
+          " / current account Search conversions. CPA = SUM(cost) / SUM(conversions). Each contribution splits"
+          " exactly into efficiency (current cost − current conversions × the campaign's baseline CPA) / current"
+          " conversions, and mix (the rest: conversions shifting toward a campaign dearer or cheaper than the"
+          " baseline account CPA).")
 ANALYSIS_DATASETS = ("campaign", "keyword", "changes", "source_medium", "landing")
 ANALYSIS_GUIDE = (
     "For a question the inspect_metrics checks cannot answer, call run_analysis with Python. "
@@ -119,6 +122,24 @@ def measurement_findings(run, timeline, ga):
         findings.append(dict(event=event, verdict="supported" if supported else "cannot be determined",
                              ads_change=ads_change, ga_change=ga_change, direction=direction, overlaps=overlaps))
     return findings
+
+
+GAP_SHIFT = 10.0  # Percent change in the GA4-to-Ads conversion ratio that TraceIT flags as a tracking signal.
+
+
+def gap_trend(run, ga):
+    """GA4 paid key events as a share of Ads Search conversions, each week. A steady share suggests both
+    systems counted the same way in both weeks; a jump is a tracking signal worth checking first."""
+    figures = run.comparison["figures"]
+    if figures["delta"] is None or any(missing_query_dates(run.evidence[key]) for key in ga):
+        return None
+    paid = [run.evidence[key]["figures"]["total"]["key_event_conversions"] for key in ga]
+    ads = [figures["baseline"]["conversions"], figures["current"]["conversions"]]
+    if not all(ads) or None in paid:
+        return None
+    shares = [100 * g / a for g, a in zip(paid, ads)]
+    shift = percent_change(*shares)
+    return dict(shares=shares, shift=shift, moved=shift is not None and abs(shift) >= GAP_SHIFT)
 
 
 def premise_note(message, figures):
@@ -468,6 +489,83 @@ async def public_context(message):
         return {"query":PUBLIC_QUERIES[topic],"results":[],"status":"Public search unavailable."}
 
 
+def split_line(figures, currency, tracking=False):
+    """Efficiency versus mix for the whole change, and the what-if for the lead campaign."""
+    efficiency, mix = figures["efficiency"], figures["mix"]
+    if efficiency * figures["delta"] < 0 < mix * figures["delta"]:
+        cause = ("a mix shift: campaigns became cheaper per conversion, but conversions moved toward costlier ones"
+                 if figures["delta"] > 0 else
+                 "a mix shift: campaigns became dearer per conversion, but conversions moved toward cheaper ones")
+    elif abs(efficiency) >= abs(mix):
+        cause = (f"mostly campaigns getting {'more expensive' if efficiency > 0 else 'cheaper'} per conversion")
+    else:
+        cause = (f"mostly conversions shifting toward {'costlier' if mix > 0 else 'cheaper'} campaigns")
+    text = (f"**Efficiency versus mix:** efficiency {currency} {number(efficiency, True)}, mix "
+            f"{currency} {number(mix, True)} per conversion, so the change is {cause}.")
+    lead = what_if_campaign(figures)
+    if lead:
+        text += (f" If {lead['name']} had kept its baseline cost per conversion, Search CPA would be "
+                 f"{currency} {number(lead['held_cpa'])} instead of {currency} {number(figures['current']['cpa'])}.")
+    if tracking:
+        text += (" A conversion tracking change falls inside these weeks, so part of the efficiency term may be "
+                 "how conversions are counted rather than what they cost.")
+    return text
+
+
+def what_if_campaign(figures):
+    """The campaign whose own efficiency change moved account CPA most, if that move is material."""
+    lead = max(figures["contributions"], key=lambda item: abs(item["efficiency"]), default=None)
+    return lead if lead and abs(lead["efficiency"]) >= .005 and lead["baseline"]["conversions"] else None
+
+
+DEVICE_GAP = 20.0  # Points by which a device's CPA change must differ from the account's to be noticed.
+
+
+def device_observations(figures):
+    """Devices with at least 10% of current spend whose CPA moved unlike the account's: noticed, not causes."""
+    rows = []
+    for item in figures.get("devices", []):
+        a, b = item["baseline"], item["current"]
+        share = b["cost"] / figures["current"]["cost"] if b["cost"] and figures["current"]["cost"] else 0
+        before = a["cost"] / a["conversions"] if a["conversions"] else None
+        after = b["cost"] / b["conversions"] if b["conversions"] else None
+        change = percent_change(before, after) if before and after is not None else None
+        rows.append(dict(device=item["device"], share=share, before=before, after=after, change=change,
+                         unusual=share >= .1 and change is not None
+                         and abs(change - figures["percent"]) >= DEVICE_GAP and abs(change) >= DEVICE_GAP))
+    return rows
+
+
+def device_line(figures, currency):
+    rows = device_observations(figures)
+    label = lambda row: row["device"].replace("_", " ").title()
+    unusual = [row for row in rows if row["unusual"]]
+    if unusual:
+        return ("**Also noticed (an observation, not a tested cause):** " + "; ".join(
+            f"{label(row)} CPA {'rose' if row['change'] > 0 else 'fell'} {abs(row['change']):.0f}% "
+            f"({currency} {number(row['before'])} → {currency} {number(row['after'])}, "
+            f"{row['share']*100:.0f}% of spend)" for row in unusual)
+            + f", against {number(figures['percent'], True)}% for the account.")
+    measured = [row for row in rows if row["change"] is not None]
+    if not measured:
+        return None
+    return ("**Also checked:** device CPA moved in line with the account ("
+            + ", ".join(f"{label(row)} {number(row['change'], True)}%" for row in measured)
+            + f" against {number(figures['percent'], True)}%).")
+
+
+def noise_line(figures):
+    noise = figures["noise"]
+    counts = f"{number(figures['baseline']['conversions'])} and {number(figures['current']['conversions'])} conversions"
+    if noise["beyond"]:
+        return (f"**Noise check:** with {counts}, chance alone moves weekly CPA by about ±{noise['band']:.0f}%; "
+                "this change is larger than that. The range assumes conversions vary at random and ignores "
+                "day-of-week and lag effects.")
+    return (f"**Noise check:** with {counts}, chance alone moves weekly CPA by about ±{noise['band']:.0f}%, "
+            "so this change could be normal week-to-week variation. The range assumes conversions vary at random "
+            "and ignores day-of-week and lag effects.")
+
+
 def number(value, signed=False):
     if value is None:
         return "unavailable"
@@ -575,6 +673,10 @@ def brief_answer(run, review, message, full_answer):
         if abs(lead["contribution"]) >= .005 else
         f"No campaign contribution reached one cent per conversion. {sources}"
     )
+    held = what_if_campaign(figures)
+    if held and held is lead and (change is None or abs(change) >= MATERIAL_PERCENT):
+        detail = (f"{lead['name']} added {currency} {number(lead['contribution'], True)} per conversion; "
+                  f"at its old CPA, Search CPA would be {currency} {number(held['held_cpa'])}. {sources}")
     takeaway = client_message(run, None) + " " + sources
     notes = getattr(run, "notes", {}) or {}
     if notes.get("premise"):
@@ -630,9 +732,11 @@ def cause_ledger(run, timeline, ga, review, drilldowns, public):
             "A period has missing Search dates or zero conversions, so contributions cannot be measured.", ads)
     else:
         lead = figures["contributions"][0]
+        own = (f" (its own cost per conversion {number(lead['efficiency'], True)}, conversion shift "
+               f"{number(lead['mix'], True)})" if lead["baseline"]["conversions"] else "")
         add("Campaign mix", "supported",
-            f"{lead['name']} contributed {run.scope.currency} {number(lead['contribution'], True)} per conversion; "
-            "campaign contributions and the stated remainder add up to the measured change.", ads)
+            f"{lead['name']} contributed {run.scope.currency} {number(lead['contribution'], True)} per conversion"
+            f"{own}; campaign contributions and the stated remainder add up to the measured change.", ads)
     reviewed = review["event"]["change_event_id"] if review else None
     grouped = set()
     for name, test in EDIT_GROUPS:
@@ -657,9 +761,15 @@ def cause_ledger(run, timeline, ga, review, drilldowns, public):
             f"The {describe_edit(finding['event'], tz)} changes how conversions are counted; see the tracking finding above.",
             (timeline, *ads, *ga))
     else:
+        trend = run.notes.get("gap")
+        signal = ("" if not trend else
+                  " The Ads-to-GA4 conversion gap moved {}%, a signal to check tagging first.".format(
+                      number(trend["shift"], True)) if trend["moved"] else
+                  " The Ads-to-GA4 conversion gap held steady ({}%), which argues against a tracking break "
+                  "but cannot rule one out.".format(number(trend["shift"], True)))
         add("Conversion tracking", "cannot be determined",
             "No tracking edit is recorded in Google Ads, but GA4 tagging and site changes do not appear in this "
-            "history. The Ads and GA4 difference alone cannot identify one.", (timeline, *ads, *ga))
+            "history. The Ads and GA4 difference alone cannot identify one." + signal, (timeline, *ads, *ga))
     data_end = run.tools.read(run.scope.client_id, "meta").get("data_end")
     if data_end and run.periods[1][1] >= data_end:
         add("Conversion lag", "cannot be determined",
@@ -695,7 +805,7 @@ def render(run, timeline, ga, review, drilldowns, public=None, message="", analy
     verify(run.evidence,run.comparison)
     current = run.comparison["figures"]
     run.notes = dict(premise=premise_note(message, current), edit=None, timeline=timeline,
-                     measurement=measurement_findings(run, timeline, ga))
+                     measurement=measurement_findings(run, timeline, ga), gap=gap_trend(run, ga))
     if review:
         # One verdict per edit: a tracking edit's review carries the Ads-versus-GA4 test.
         finding = next((item for item in run.notes["measurement"]
@@ -736,11 +846,19 @@ def render(run, timeline, ga, review, drilldowns, public=None, message="", analy
                       "**Supported — measured campaign contributions**"])
         for item in current["contributions"]:
             a,b=item["baseline"],item["current"]
-            lines.append(f"• {item['name']}: {currency} {number(item['contribution'],True)} per conversion. "
-                         f"Spend {number(a['cost'])} → {number(b['cost'])}; "
+            split = (f"efficiency {number(item['efficiency'],True)}, mix {number(item['mix'],True)}"
+                     if a["conversions"] else "all mix: no baseline conversions")
+            lines.append(f"• {item['name']}: {currency} {number(item['contribution'],True)} per conversion "
+                         f"({split}). Spend {number(a['cost'])} → {number(b['cost'])}; "
                          f"conversions {number(a['conversions'])} → {number(b['conversions'])}. {cite(*ads)}")
         lines.append(f"Unexplained arithmetic remainder: {currency} {number(current['remainder'])}. "
                      f"Values are rounded for display. {cite(*ads)}")
+        if not stable:
+            lines.append(split_line(current, currency, bool(run.notes["measurement"])) + " " + cite(*ads))
+        lines.append(noise_line(current) + " " + cite(*ads))
+        devices = device_line(current, currency)
+        if devices:
+            lines.append(devices + " " + cite(*ads))
     paid = [run.evidence[key]["figures"]["total"] for key in ga]
     ga_missing = sorted(set().union(*(missing_query_dates(run.evidence[key]) for key in ga)))
     lines.append("**GA4 paid Google cross-check** · session_source = google AND session_medium = cpc.")
@@ -754,6 +872,15 @@ def render(run, timeline, ga, review, drilldowns, public=None, message="", analy
         if not any(current["coverage"]) and [item["key_event_conversions"] for item in paid] != [prior["conversions"],new["conversions"]]:
             lines.append("GA4 key events and Ads Search conversions differ. GA4 here has no Ads "
                          f"campaign-type filter and uses its own attribution and event definitions. {cite(*ads,*ga)}")
+        trend = run.notes["gap"]
+        if trend:
+            before, after = (f"{share:.0f}%" for share in trend["shares"])
+            lines.append(f"**Ads and GA4 gap:** GA4 paid key events were {before} of Ads Search conversions in the "
+                         f"baseline week and {after} in the current week ({number(trend['shift'], True)}%). "
+                         + ("The gap moved by more than {:g}%, so check conversion tracking before relying on the "
+                            "CPA change.".format(GAP_SHIFT) if trend["moved"] else
+                            "The gap held steady, so both systems appear to have counted the same way in both weeks.")
+                         + f" {cite(*ads, *ga)}")
     tz = run.scope.timezone
     for finding in run.notes["measurement"]:
         edit = finding["event"]
@@ -877,6 +1004,9 @@ def client_message(run, timeline):
     verb = "rose" if figures["delta"] > 0 else "fell"
     moved = (f"Search cost per conversion {verb} {abs(percent):.0f}%, from {currency} {number(old)} "
              f"to {currency} {number(new)}.")
+    if not figures["noise"]["beyond"]:
+        moved += (f" With this few conversions, a move this size can be normal week-to-week variation "
+                  f"(about ±{figures['noise']['band']:.0f}%).")
     tracking = run.notes["measurement"]
     if tracking:
         edit = tracking[0]["event"]
@@ -903,4 +1033,7 @@ def client_message(run, timeline):
         context = f"{kinds[0].upper() + kinds[1:]} edits fall in the same weeks; the data can't yet show if they caused it."
     else:
         context = "No bidding, budget, keyword or URL edits were made in these weeks."
-    return f"{moved} {driver} {context}"
+    held = what_if_campaign(figures) if timeline else None
+    what_if = (f" Had {held['name']} kept its earlier cost per conversion, Search CPA would be "
+               f"{currency} {number(held['held_cpa'])}." if held else "")
+    return f"{moved} {driver}{what_if} {context}"

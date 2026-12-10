@@ -104,10 +104,17 @@ def expectations(root, client):
                 by[r["campaign_id"]][side][1] += r["conversions"]
         expect["contributions"] = {
             cid: ((b[0] - a[0]) - old["cpa"] * (b[1] - a[1])) / new["conversions"] for cid, (a, b) in by.items()}
+        # Efficiency: current conversions bought at the campaign's own baseline CPA, written independently.
+        expect["efficiency"] = {cid: (b[0] - a[0] / a[1] * b[1]) / new["conversions"] if a[1] else 0.0
+                                for cid, (a, b) in by.items()}
+        error = math.sqrt(1 / old["conversions"] + 1 / new["conversions"])
+        expect["noise_band"] = (math.exp(1.96 * error) - 1) * 100
+        expect["noise_beyond"] = abs(math.log(new["cpa"] / old["cpa"])) > 1.96 * error
     paid = [r for r in raw(root, client, "ga4_source_medium")
             if r["session_source"] == "google" and r["session_medium"] == "cpc"]
     expect["ga4_key_events"] = [math.fsum(r["key_event_conversions"] for r in paid if p[0] <= r["date"] <= p[1])
                                 for p in (baseline, current)]
+    expect["missing_ga4"] = any(days(p) - {r["date"] for r in paid} for p in (baseline, current))
     tz = meta["timezone"]
     events = raw(root, client, "ads_change_history")
     expect["tracking_edits"] = [e for e in events if is_tracking(e) and baseline[0] <= local_day(e, tz) <= current[1]]
@@ -163,6 +170,10 @@ def chat(client, **body):
     response = client.post("/chat", json=body)
     events = [json.loads(line) for line in response.text.splitlines() if line.strip()]
     return response.status_code, events
+
+
+def figures_currency(expect):
+    return expect["meta"]["currency"]
 
 
 def money(value):
@@ -231,6 +242,35 @@ def grade_client(card, http, root, client, model, owned):
         stable = abs(expect["percent"]) < MATERIAL or expect["percent"] < 0
         card.check("Corrects a wrong “why did it rise” premise", client,
                    ("Premise check" in text) == stable, f"change {expect['percent']:.2f}%")
+        efficiency = {c["campaign_id"]: c for c in figures["contributions"]}
+        total_efficiency = math.fsum(expect["efficiency"].values())
+        card.check("Efficiency and mix split matches and adds up", client,
+                   efficiency.keys() == expect["efficiency"].keys()
+                   and all(math.isclose(efficiency[k]["efficiency"], v, abs_tol=1e-9)
+                           and math.isclose(efficiency[k]["efficiency"] + efficiency[k]["mix"],
+                                            efficiency[k]["contribution"], abs_tol=1e-9)
+                           and math.isclose(efficiency[k]["held_cpa"], new["cpa"] - v, abs_tol=1e-9)
+                           for k, v in expect["efficiency"].items())
+                   and (abs(expect["percent"]) < MATERIAL or f"efficiency {figures_currency(expect)} "
+                        f"{total_efficiency:+,.2f}" in text),
+                   f"expected efficiency {total_efficiency:+.4f}")
+        paradox = (expect["delta"] > 0 and all(v <= 0 for v in expect["efficiency"].values())
+                   and any(v < 0 for v in expect["efficiency"].values()))
+        if paradox:
+            card.check("Names a mix shift when every campaign improved", client,
+                       "a mix shift: campaigns became cheaper per conversion" in text,
+                       "account CPA rose only through mix, but the answer did not say so")
+        card.check("Noise check matches and is stated", client,
+                   math.isclose(figures["noise"]["band"], expect["noise_band"], rel_tol=1e-9)
+                   and figures["noise"]["beyond"] == expect["noise_beyond"]
+                   and f"±{expect['noise_band']:.0f}%" in text,
+                   f"expected ±{expect['noise_band']:.1f}%, beyond={expect['noise_beyond']}")
+        if not expect["missing_ga4"]:
+            shares = [100 * g / t["conversions"] for g, t in zip(expect["ga4_key_events"], expect["totals"])]
+            card.check("Ads and GA4 gap trend is stated", client,
+                       f"were {shares[0]:.0f}% of Ads Search conversions in the baseline week and "
+                       f"{shares[1]:.0f}% in the current week" in text,
+                       f"expected shares {shares[0]:.1f}% → {shares[1]:.1f}%")
         card.check("GA4 paid traffic separated and matching", client,
                    "session_source = google AND session_medium = cpc" in text
                    and all(money(v) in text for v in expect["ga4_key_events"]),

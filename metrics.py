@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from collections import defaultdict
 from decimal import Decimal
 import json
-from math import isfinite
+from math import exp, isfinite, log, sqrt
 import re
 
 FILES = {
@@ -262,12 +262,38 @@ def compare(left, right, periods):
         a, b = [aggregate(rows, ADS_FIELDS) if rows else dict.fromkeys(ADS_FIELDS,0)
                 for rows in (before,after)]
         contribution = ((b["cost"]-a["cost"])-old["cpa"]*(b["conversions"]-a["conversions"]))/new["conversions"]
+        # Efficiency: what this week's conversions cost beyond the campaign's own old CPA.
+        # Mix: the shift of conversions toward a campaign dearer (or cheaper) than the old account CPA.
+        # The two add up to the contribution by construction. Without baseline conversions there is no
+        # old CPA to compare against, so the whole contribution is mix (a new or restarted campaign).
+        if a["conversions"]:
+            efficiency = (b["cost"]-a["cost"]/a["conversions"]*b["conversions"])/new["conversions"]
+        else:
+            efficiency = 0.0
         result["contributions"].append(dict(campaign_id=cid, name=(after or before)[0]["campaign_name"],
-            contribution=contribution, baseline=a, current=b,
+            contribution=contribution, efficiency=efficiency, mix=contribution-efficiency,
+            held_cpa=new["cpa"]-efficiency, baseline=a, current=b,
             row_ids=[[r["row_id"] for r in rows] for rows in (before,after)]))
     result["contributions"].sort(key=lambda item: abs(item["contribution"]), reverse=True)
     result["remainder"] = result["delta"]-sum(item["contribution"] for item in result["contributions"])
+    result["efficiency"] = sum(item["efficiency"] for item in result["contributions"])
+    result["mix"] = sum(item["mix"] for item in result["contributions"])
+    result["noise"] = noise_band(old["conversions"], new["conversions"], result["percent"])
+    result["devices"] = [dict(device=device, baseline=aggregate([r for r in left if r["device"] == device], ADS_FIELDS),
+                              current=aggregate([r for r in right if r["device"] == device], ADS_FIELDS))
+                         for device in sorted({r["device"] for r in left+right})]
     return result
+
+
+def noise_band(before, after, percent):
+    """How far CPA moves from chance alone, treating conversion counts as Poisson and spend as fixed.
+
+    The log of the CPA ratio then has a standard error of about sqrt(1/before + 1/after); the band is
+    the 95% range of that as a percent. An approximation, stated as one: it ignores day-of-week and
+    conversion lag, which widen the true range."""
+    error = sqrt(1/before + 1/after)
+    band = (exp(1.96*error)-1)*100
+    return dict(band=band, beyond=abs(log(1+percent/100)) > 1.96*error)
 
 
 def verify(evidence, comparison=None):

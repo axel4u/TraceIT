@@ -2,6 +2,7 @@
 
 Each variant is a new client folder with its own IDs, so the leak check can tell clients apart.
 """
+from collections import defaultdict
 from datetime import date, datetime, timedelta
 import json
 from pathlib import Path
@@ -168,6 +169,32 @@ def build(source_root, output_root, base="acme"):
         data["ads_campaign_daily"]["rows"] = kept + copies
     variant("eval-flat", "current week identical to the baseline week", flat,
             customer_id="000-111-2226", ga4_property="properties/900005")
+
+    # Simpson's paradox: every Search campaign gets 10% cheaper per conversion, but conversions move from
+    # the cheapest campaign to the dearest, so account CPA still rises. The answer must call it a mix shift.
+    def mix_shift(data):
+        rows = data["ads_campaign_daily"]["rows"]
+        baseline = [r for r in rows if "2026-11-23" <= r["date"] <= "2026-11-29"]
+        search = [r for r in baseline if r["campaign_type"] == "SEARCH"]
+        totals = defaultdict(lambda: [0.0, 0.0])
+        for r in search:
+            totals[r["campaign_id"]][0] += r["cost"]
+            totals[r["campaign_id"]][1] += r["conversions"]
+        ranked = sorted((cid for cid, (_, conv) in totals.items() if conv), key=lambda c: totals[c][0] / totals[c][1])
+        volume = {ranked[0]: 0.4, ranked[-1]: 4.0}
+        kept = [r for r in rows if not "2026-11-30" <= r["date"] <= "2026-12-06"]
+        copies = []
+        for row in baseline:
+            copy = dict(row, date=(date.fromisoformat(row["date"]) + timedelta(days=7)).isoformat(),
+                        row_id=row["row_id"] + "-mix")
+            if row["campaign_type"] == "SEARCH":
+                scale = volume.get(row["campaign_id"], 1.0)
+                copy["conversions"] = round(row["conversions"] * scale, 4)
+                copy["cost"] = round(row["cost"] * scale * 0.9, 2)
+            copies.append(copy)
+        data["ads_campaign_daily"]["rows"] = kept + copies
+    variant("eval-mix-shift", "every campaign gets cheaper per conversion, yet budget shifts raise account CPA",
+            mix_shift, customer_id="000-111-2231", ga4_property="properties/900010")
 
     # A conversion-counting change on the same day as the bidding change.
     def tracking(data):

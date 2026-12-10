@@ -1,3 +1,4 @@
+import re
 import asyncio
 import json
 from pathlib import Path
@@ -50,7 +51,10 @@ def test_reference_and_reuse(tmp_path):
     assert "12.94" in brief["headline"] and "17.79" in brief["headline"]
     assert "2.79" in brief["detail"] and "Search - Generic" in brief["detail"]
     # Short enough to read at a glance; the takeaway is a complete message the client can be sent as is.
-    assert sum(len(brief[field].split()) for field in ("headline","detail","takeaway")) < 80
+    # Citation chips like [4167f154a42b] are not words a reader reads, so they do not count.
+    words = [w for field in ("headline","detail","takeaway") for w in brief[field].split()
+             if not re.fullmatch(r"\[[0-9a-f]{12}\]", w)]
+    assert len(words) < 80
     comparison=answer["comparison"]["figures"]
     assert comparison["baseline"]["cpa"]==pytest.approx(REF["baseline_cpa"])
     assert comparison["current"]["cpa"]==pytest.approx(REF["current_cpa"])

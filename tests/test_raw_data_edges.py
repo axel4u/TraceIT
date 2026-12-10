@@ -8,7 +8,9 @@ from fastapi.testclient import TestClient
 
 from app import create_app
 from check_fixtures import check
-from metrics import FILES, FixtureTools, campaign_type, compare
+from math import exp, sqrt
+
+from metrics import FILES, FixtureTools, campaign_type, compare, noise_band
 
 DAYS = [(date(2026, 11, 23) + timedelta(days=index)).isoformat() for index in range(14)]
 
@@ -149,6 +151,41 @@ def test_contributions_always_add_up_to_the_cpa_change():
         assert figures["delta"] == pytest.approx(new["cpa"] - old["cpa"])
         assert sum(item["contribution"] for item in figures["contributions"]) == pytest.approx(figures["delta"])
         assert abs(figures["remainder"]) < 1e-6
+        assert figures["efficiency"] + figures["mix"] == pytest.approx(figures["delta"])
+        for item in figures["contributions"]:
+            a, b = item["baseline"], item["current"]
+            assert item["efficiency"] + item["mix"] == pytest.approx(item["contribution"])
+            if a["conversions"]:
+                # What if: this campaign's current conversions bought at its own old CPA, all else as is.
+                held_cost = new["cost"] - b["cost"] + a["cost"] / a["conversions"] * b["conversions"]
+                assert item["held_cpa"] == pytest.approx(held_cost / new["conversions"])
+                assert item["mix"] == pytest.approx(
+                    (a["cost"] / a["conversions"] - old["cpa"]) * (b["conversions"] - a["conversions"])
+                    / new["conversions"], abs=1e-9)
+            else:
+                assert item["efficiency"] == 0
+
+
+def test_mix_shift_raises_cpa_while_every_campaign_improves():
+    """Simpson's paradox: both campaigns get cheaper, yet budget moves to the dearer one."""
+    periods = [(DAYS[0], DAYS[6]), (DAYS[7], DAYS[13])]
+    def rows(week, cid, cost, conversions):
+        return [dict(row_id=f"{cid}-{week}-{i}", date=DAYS[week * 7 + i], campaign_id=cid, campaign_name=cid,
+                     device="MOBILE", **stats(cost, conversions)) for i in range(7)]
+    before = rows(0, "Brand", 50, 10) + rows(0, "Generic", 100, 2)   # CPA 5 and 50
+    after = rows(1, "Brand", 18, 4) + rows(1, "Generic", 360, 8)     # CPA 4.5 and 45: both better
+    figures = compare(before, after, periods)
+    assert figures["delta"] > 0
+    assert all(item["efficiency"] < 0 for item in figures["contributions"])
+    assert figures["mix"] > figures["delta"] > 0 > figures["efficiency"]
+
+
+@pytest.mark.parametrize("before, after, percent, beyond", [
+    (2000, 2000, 30, True), (8, 6, 30, False), (2000, 2000, 2, False)])
+def test_noise_band_separates_real_moves_from_chance(before, after, percent, beyond):
+    noise = noise_band(before, after, percent)
+    assert noise["beyond"] is beyond
+    assert noise["band"] == pytest.approx((exp(1.96 * sqrt(1 / before + 1 / after)) - 1) * 100)
 
 
 def test_fixture_check_reports_what_the_app_will_do(tmp_path):
@@ -184,9 +221,10 @@ def test_missing_data_is_reported_as_missing_not_refused(tmp_path):
 
 @pytest.mark.parametrize("client_id, expected", [
     ("cpa-fell", "Search cost per conversion fell 75%, from USD 10.00 to USD 2.50. Most of the drop came from A: "
-                 "spend flat, conversions up 300%. No bidding, budget, keyword or URL edits were made"),
-    ("title-case-type", "rose 100%, from USD 5.00 to USD 10.00. Most of the rise came from A: spend flat, "
-                        "conversions down 50%."),
+                 "spend flat, conversions up 300%."),
+    # 14 conversions against 7: a doubling, but within what chance alone produces at these counts.
+    ("title-case-type", "rose 100%, from USD 5.00 to USD 10.00. With this few conversions, a move this size can be "
+                        "normal week-to-week variation (about ±"),
     ("new-and-paused", "Most of the rise came from Launched: a campaign that started this week."),
     ("pmax-excluded", "Search cost per conversion was steady: USD 5.00, against USD 5.00 the week before"),
     ("zero-baseline", "We can't give a reliable cost-per-conversion comparison yet: the baseline week recorded "
@@ -196,3 +234,18 @@ def test_client_message_says_what_happened_in_plain_words(http, client_id, expec
     final = final_answer(http, client_id)
     assert expected in final["summary"]["takeaway"]
     assert expected in final["text"].split("**What to tell the client**")[1]
+
+
+def test_a_device_moving_unlike_the_account_is_noticed_not_blamed():
+    from investigation import device_line
+    def week(cost, conversions):
+        return dict(cost=cost, conversions=conversions, clicks=1, impressions=1)
+    figures = dict(percent=10.0, current=week(300, 30), devices=[
+        dict(device="MOBILE", baseline=week(100, 10), current=week(160, 10)),    # +60%, half the spend
+        dict(device="DESKTOP", baseline=week(200, 20), current=week(140, 20)),   # -30%
+        dict(device="TABLET", baseline=week(1, 1), current=week(5, 1))])          # tiny spend: ignored
+    line = device_line(figures, "USD")
+    assert line.startswith("**Also noticed (an observation, not a tested cause):** Mobile CPA rose 60%")
+    assert "Desktop CPA fell 30%" in line and "Tablet" not in line
+    figures["devices"] = [dict(device="MOBILE", baseline=week(100, 10), current=week(115, 10))]
+    assert device_line(figures, "USD").startswith("**Also checked:** device CPA moved in line")
