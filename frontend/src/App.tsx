@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react"
-import { ArrowUpRight, Mic, Settings2, X } from "lucide-react"
+import { ArrowUpRight, Mic, Settings2, Square, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
@@ -47,6 +47,11 @@ function Header() {
                 <label>Session ID <Input id="session" autoComplete="off" /></label>
                 <Button variant="outline" id="open">Open session</Button>
                 <Button variant="outline" id="new-session">New investigation</Button>
+              </div>
+              <div className="recent hidden" id="recent-wrap">
+                <Separator />
+                <h2 className="recent-title">Recent investigations</h2>
+                <ul id="recent" className="recent-list" />
               </div>
             </div>
           </details>
@@ -147,6 +152,9 @@ function Composer() {
           <div className="send-tools">
             <Button variant="outline" size="icon" id="voice" aria-label="Start dictation" title="Start dictation" aria-pressed="false">
               <Mic className="icon" aria-hidden />
+            </Button>
+            <Button variant="outline" id="stop" type="button" hidden>
+              <Square className="icon" aria-hidden /> Stop
             </Button>
             <Button className="primary" id="send" type="submit">
               Send <ArrowUpRight aria-hidden />

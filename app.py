@@ -120,6 +120,24 @@ class Store:
             db.execute("INSERT INTO messages VALUES (NULL,?,?,?,?)",(sid,revision,"assistant",json.dumps(reply)))
         return True
 
+    def stop(self,sid,client):
+        """End the session's unanswered run: a newer revision stops it publishing. Returns whether one ran."""
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            session=db.execute("SELECT * FROM sessions WHERE id=?",(sid,)).fetchone()
+            if not session:
+                raise HTTPException(404,"Session not found.")
+            if json.loads(session["scope"])["client_id"]!=client:
+                raise HTTPException(403,REFUSAL)
+            last=db.execute("SELECT role,revision FROM messages WHERE session_id=? ORDER BY id DESC LIMIT 1",
+                            (sid,)).fetchone()
+            if not last or last["role"]!="user" or last["revision"]!=session["revision"]:
+                return False
+            db.execute("UPDATE sessions SET revision=revision+1 WHERE id=?",(sid,))
+            db.execute("INSERT INTO messages VALUES (NULL,?,?,?,?)",
+                       (sid,session["revision"],"assistant",json.dumps(dict(type="stopped",text=STOPPED))))
+        return True
+
     def reserve(self,backoff=False):
         now=time.time()
         cap=min(60,max(0,int(os.getenv("LLM_MAX_CALLS","30"))))
@@ -145,6 +163,9 @@ class Store:
             messages=db.execute("SELECT role,content,revision FROM messages WHERE session_id=? ORDER BY id",(sid,))
             return dict(snapshot=json.loads(session["snapshot"]), scope=json.loads(session["scope"]),
                         report=session["report"], messages=[dict(message) for message in messages])
+
+
+STOPPED="Stopped. Nothing from this run was saved."
 
 
 def packet(kind,**data):
@@ -358,6 +379,10 @@ def create_app(root=None, database=None, planner_factory=Planner):
     def models():
         return dict(default=default_model if live_models else "offline", live=live_models,
                     options=[dict(id=model,label=label) for model,label in choices.items()])
+
+    @app.post("/sessions/{session_id}/stop")
+    def stop(session_id: str,client_id: str):
+        return dict(stopped=store.stop(session_id,client_id))
 
     @app.get("/sessions/{session_id}")
     def session(session_id: str,client_id: str):

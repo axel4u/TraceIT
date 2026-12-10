@@ -750,6 +750,56 @@ export function connectInvestigation() {
     localStorage.setItem('investigation-client',scope.client_id);
     localStorage.setItem('investigation-session',scope.session_id);
   }
+  // Recent investigations live in this browser only: the server never lists sessions across clients.
+  function recentList() {
+    try { return JSON.parse(localStorage.getItem('traceit-recent')) || []; } catch { return []; }
+  }
+  function noteRecent(scope, question) {
+    const same = item => item.client_id===scope.client_id && item.session_id===scope.session_id;
+    const old = recentList().find(same);
+    const entry = {...scope, title:old?.title || question.slice(0,80), at:Date.now()};
+    localStorage.setItem('traceit-recent',JSON.stringify([entry,...recentList().filter(item => !same(item))].slice(0,8)));
+    renderRecent();
+  }
+  function renderRecent() {
+    const items = recentList();
+    $('recent-wrap').classList.toggle('hidden',!items.length);
+    $('recent').replaceChildren(...items.map(item => {
+      const row = make('li');
+      const button = make('button',undefined,'recent-item');
+      button.type = 'button';
+      const current = currentScope && item.client_id===currentScope.client_id && item.session_id===currentScope.session_id;
+      if (current) button.setAttribute('aria-current','true');
+      button.append(make('span',item.title,'recent-question'),
+        make('span',item.client_id+' · '+new Date(item.at).toLocaleDateString(undefined,{month:'short',day:'numeric'}),'recent-meta'));
+      button.onclick = () => {
+        clientInput.value = item.client_id;
+        sessionInput.value = item.session_id;
+        $('open').click();
+      };
+      row.append(button);
+      return row;
+    }));
+  }
+  function setBusy(busy) {
+    $('status').toggleAttribute('data-busy',busy);
+    $('stop').hidden = !busy;
+  }
+  // Stop: ignore the rest of the stream, and ask the server to end the run without saving it.
+  $('stop').onclick = async () => {
+    if (!inflight) return;
+    revision++;
+    const scope = currentScope, asked = inflight;
+    inflight = null;
+    setBusy(false);
+    $('status').textContent = 'Stopping…';
+    try {
+      await fetch(path(scope,'/stop'),{method:'POST'});
+      asked.append(make('p','Stopped. Nothing from this run was saved.','redirected'));
+      $('status').textContent = '';
+    } catch { $('status').textContent = 'Could not reach the server to stop the run.'; }
+    $('prompt').focus();
+  };
   // Real spend on the LiteLLM key, as the proxy reports it.
   async function refreshBudget() {
     const chip = $('spend-chip');
@@ -772,13 +822,14 @@ export function connectInvestigation() {
     remember(scope);
     currentScope = scope;
     showScope(scope);
+    noteRecent(scope,text);
     // A message sent while another runs takes over; say so on the question it replaced.
     if (inflight) inflight.append(make('p','Redirected: your next message took over this investigation.','redirected'));
     const asked = message(text,'user',scope);
     inflight = asked;
     jump(asked,'end');
     $('status').textContent='Starting investigation…';
-    $('status').setAttribute('data-busy','');
+    setBusy(true);
     try {
       const response=await fetch('/chat',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({...scope,message:text,event_id,model})});
@@ -825,7 +876,7 @@ export function connectInvestigation() {
     }
     finally {
       if (latest===revision) {
-        $('status').removeAttribute('data-busy');
+        setBusy(false);
         inflight = null;
       }
     }
@@ -851,7 +902,9 @@ export function connectInvestigation() {
     $('evidence').replaceChildren(make('p','Select a citation in chat or Cause Review to inspect its calculation and source records.','empty'));
     $('download').classList.add('hidden');
     $('status').textContent='';
-    $('status').removeAttribute('data-busy');
+    setBusy(false);
+    inflight = null;
+    renderRecent();
     try {
       const response=await fetch(path(scope));
       if (latest!==revision) return;
@@ -862,6 +915,7 @@ export function connectInvestigation() {
         if (row.role==='assistant') {
           const final=JSON.parse(row.content);
           if (final.type==='reply') { message(final.text,'assistant',scope); continue; }
+          if (final.type==='stopped') { $('messages').lastElementChild?.append(make('p',final.text,'redirected')); continue; }
           learnSources(final);
           message(final.text,'assistant',scope,final.summary,final);
           display(final,scope,false);

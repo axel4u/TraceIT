@@ -170,7 +170,7 @@ button.link{min-height:0;padding:0;border:0;background:none;color:var(--signal-i
 .message.user{padding:22px 0 18px;display:grid;gap:6px}
 .message.user p{font:400 19px/1.4 var(--serif);letter-spacing:-.01em}
 .message.error{color:var(--signal-ink)}
-.message .redirected{font:400 12px var(--mono);color:var(--tone)}
+.message .redirected,.message.user p.redirected{font:400 12px var(--mono);color:var(--tone)}
 .message.error p{padding:10px 14px;background:var(--signal-soft);border:1px solid color-mix(in srgb,var(--signal) 45%,transparent)}
 .message.error button{margin-top:10px}
 .answer-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:10px}
@@ -381,3 +381,12 @@ pre.code .line::before{counter-increment:line;content:counter(line);display:inli
   --muted:var(--soft); --muted-foreground:var(--tone); --border:var(--line); --input:var(--line-strong); --ring:var(--ink);
   --radius:.3rem;
 }
+
+.recent{display:grid;gap:8px}
+.recent-title{font:600 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--tone)}
+.recent-list{display:grid;gap:2px;max-height:240px;overflow:auto;margin:0;padding:0;list-style:none}
+.recent-item{display:grid;gap:2px;width:100%;padding:7px 8px;border-radius:4px;text-align:left;color:var(--ink)}
+.recent-item:hover,.recent-item[aria-current]{background:var(--soft)}
+.recent-item:focus-visible{outline:2px solid var(--signal);outline-offset:-2px}
+.recent-question{font-size:13px;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.recent-meta{font:400 11px var(--mono);color:var(--tone)}
