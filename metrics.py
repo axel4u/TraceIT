@@ -34,6 +34,26 @@ def campaign_type(value):
     return "_".join(value.upper().replace("-", " ").split())
 
 
+CITATION_SHAPE = re.compile(r"\[([0-9a-f]{12})\]")
+KEEP_RAW = ("row_id", "change_event_id", "date", "timestamp_utc")
+
+
+def display_safe(text):
+    """Data text is shown inside answers, so it must not be able to pose as answer structure: a line
+    break could start a fake section, '**' a fake bold cause label, and '[0123456789ab]' a fake citation.
+    Numbers and IDs are never changed; only the characters that carry that structure are neutralised."""
+    if not isinstance(text, str) or not any(mark in text for mark in ("*", "\n", "\r", "[")):
+        return text
+    text = " ".join(text.replace("*", "\u2217").splitlines())
+    return CITATION_SHAPE.sub(r"(\1)", text)
+
+
+def safe_row(row):
+    changed = {key: display_safe(value) for key, value in row.items()
+               if key not in KEEP_RAW and isinstance(value, str) and display_safe(value) != value}
+    return dict(row, **changed) if changed else row
+
+
 def fixture_date(value):
     if not isinstance(value, str) or date.fromisoformat(value).isoformat() != value:
         raise ValueError("Dates must use YYYY-MM-DD.")
@@ -187,7 +207,7 @@ class FixtureTools:
                 continue
             if medium is not None and row.get("session_medium") != medium:
                 continue
-            rows.append(row)
+            rows.append(safe_row(row))
         query = dict(dataset=dataset, file=FILES[dataset]+".json", client_id=client_id,
                      account_field=account_field, account_id=document[account_field],
                      start=start, end=end, timezone=scope.timezone, campaign_id=campaign_id,
@@ -283,6 +303,48 @@ def compare(left, right, periods):
                               current=aggregate([r for r in right if r["device"] == device], ADS_FIELDS))
                          for device in sorted({r["device"] for r in left+right})]
     return result
+
+
+def consistency(campaign_rows=(), source_rows=None, landing_rows=None, keyword_rows=None, tolerance=0.01):
+    """Rules the data must obey whatever its values. A broken rule is reported, never silently trusted.
+
+    - GA4 landing-page rows add up to the source/medium rows for each date, source and medium.
+    - Clicks never exceed impressions in an Ads row.
+    - Keyword spend never exceeds its campaign's spend for a date and device.
+    Ads conversions above clicks are not flagged: "every conversion" counting makes that legitimate."""
+    issues = []
+    if source_rows is not None and landing_rows:  # No landing rows means the file was not supplied.
+        totals = defaultdict(lambda: [Decimal(0)] * len(GA_FIELDS))
+        for sign, rows in ((1, source_rows), (-1, landing_rows)):
+            for row in rows:
+                key = (row["date"], row["session_source"], row["session_medium"])
+                totals[key] = [t + sign * Decimal(str(row[f])) for t, f in zip(totals[key], GA_FIELDS)]
+        broken = sorted((key, field, float(gap)) for key, gaps in totals.items()
+                        for field, gap in zip(GA_FIELDS, gaps) if abs(gap) > tolerance)
+        if broken:
+            (day, source, medium), field, gap = broken[0]
+            issues.append(dict(rule="landing pages add up to source/medium", source="GA4",
+                               problem="GA4 landing pages do not add up to source/medium", count=len(broken),
+                               example=f"{source} / {medium} on {day}: landing pages total {abs(gap):,.2f} "
+                                       f"{'more' if gap < 0 else 'fewer'} {field.replace('_', ' ')}"))
+    for name, rows in (("campaign", campaign_rows), ("keyword", keyword_rows or ())):
+        over = [row["row_id"] for row in rows if row["clicks"] > row["impressions"]]
+        if over:
+            issues.append(dict(rule=f"clicks do not exceed impressions ({name} rows)", source="Ads",
+                               problem=f"Ads {name} rows have more clicks than impressions", count=len(over),
+                               example="row " + over[0]))
+    if keyword_rows:
+        spend = defaultdict(Decimal)
+        for sign, rows in ((1, campaign_rows), (-1, keyword_rows)):
+            for row in rows:
+                spend[(row["date"], row["campaign_id"], row["device"])] += sign * Decimal(str(row["cost"]))
+        over = sorted(key for key, gap in spend.items() if gap < -tolerance)
+        if over:
+            day, cid, device = over[0]
+            issues.append(dict(rule="keyword spend does not exceed campaign spend", source="Ads",
+                               problem="Ads keyword spend exceeds its campaign's spend", count=len(over),
+                               example=f"campaign {cid}, {device}, {day}"))
+    return issues
 
 
 def noise_band(before, after, percent):

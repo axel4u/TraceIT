@@ -9,7 +9,7 @@ import time
 import httpx
 from openai import AsyncOpenAI, OpenAIError, RateLimitError
 
-from metrics import FILES, compare, daterange, event_day, verify
+from metrics import consistency, display_safe, FILES, compare, daterange, event_day, verify
 from sandbox import ALLOWED_MODULES, AnalysisError, run_verified
 
 # Interview fixtures only; used when no client data is available to derive "last week".
@@ -582,7 +582,7 @@ def value_text(value):
     if value is None:
         return "null"
     if isinstance(value, (bool, str)):
-        return str(value)
+        return display_safe(str(value))  # Sandbox output is shown in the answer too.
     if isinstance(value, int):
         return format(value, ",")
     text = format(value, ",.4f").rstrip("0").rstrip(".")
@@ -800,8 +800,32 @@ def edit_request_line(note, timeline, timezone):
             + cite(timeline))
 
 
+def data_checks(run):
+    """Consistency rules over both compared weeks, run on every answer before any figure is trusted."""
+    ids = run.pair("source_medium") + run.pair("landing")
+    rows = [run.evidence[key]["rows"] for key in ids]
+    campaign = [row for key in run.comparison["source_ids"] for row in run.evidence[key]["rows"]]
+    issues = consistency(campaign, rows[0] + rows[1], rows[2] + rows[3])
+    return dict(issues=issues, landing=bool(rows[2] or rows[3]), sources=[*run.comparison["source_ids"], *ids])
+
+
+def data_check_line(checks):
+    if not checks["issues"]:
+        return ("**Data checks passed** in both weeks: "
+                + ("GA4 landing pages add up to source/medium, and " if checks["landing"] else
+                   "no GA4 landing-page rows to check against source/medium; ")
+                + "Ads clicks never exceed impressions.")
+    ads = any(issue["source"] == "Ads" for issue in checks["issues"])
+    return ("**Data check failed:** " + "; ".join(
+        f"{issue['problem']} in {issue['count']} place{'s' if issue['count'] != 1 else ''} "
+        f"(first: {issue['example']})" for issue in checks["issues"])
+        + (". An Ads row breaks a basic rule, so check the export before relying on the CPA figures." if ads else
+           ". The Ads CPA figures do not use these rows; treat the GA4 cross-check with care."))
+
+
 def render(run, timeline, ga, review, drilldowns, public=None, message="", analyses=(), edit_note=None,
            rejected=()):
+    checks = data_checks(run)
     verify(run.evidence,run.comparison)
     current = run.comparison["figures"]
     run.notes = dict(premise=premise_note(message, current), edit=None, timeline=timeline,
@@ -859,6 +883,7 @@ def render(run, timeline, ga, review, drilldowns, public=None, message="", analy
         devices = device_line(current, currency)
         if devices:
             lines.append(devices + " " + cite(*ads))
+    lines.append(data_check_line(checks) + " " + cite(*checks["sources"]))
     paid = [run.evidence[key]["figures"]["total"] for key in ga]
     ga_missing = sorted(set().union(*(missing_query_dates(run.evidence[key]) for key in ga)))
     lines.append("**GA4 paid Google cross-check** · session_source = google AND session_medium = cpc.")

@@ -11,7 +11,7 @@ from pathlib import Path
 import os
 import sys
 
-from metrics import FILES, FixtureTools, campaign_type, daterange
+from metrics import FILES, FixtureTools, campaign_type, consistency, daterange
 from investigation import last_full_weeks
 
 ALL_DATES = dict(start="0001-01-01", end="9999-12-31")
@@ -51,6 +51,9 @@ def check(tools, client_id):
     paid = [r for r in rows["source_medium"] if (r["session_source"], r["session_medium"]) == ("google", "cpc")]
     if not paid:
         warnings.append("no google / cpc rows in ga4_source_medium.json, so there is no GA4 cross-check")
+    # Over every row, not only the compared weeks; keyword spend is checked against all campaign rows.
+    for issue in consistency(campaign, rows["source_medium"], rows["landing"], rows["keyword"]):
+        warnings.append(f"{issue['problem']} in {issue['count']} place(s), first {issue['example']}")
     return lines + [f"  Warning: {text}." for text in warnings]
 
 
