@@ -179,6 +179,7 @@ class Scorecard:
         return sum(not ok for items in self.results.values() for _, ok, _ in items)
 
 
+RETRIES = []  # Live turns asked twice because the first fell back (see grade_client).
 LIVE_CALLS = []  # When live calls were made: the proxy allows 10 a minute and TraceIT falls back past that.
 
 
@@ -218,6 +219,13 @@ def grade_client(card, http, root, client, model, owned):
             while sum(stamp > time.time() - 60 for stamp in LIVE_CALLS) > 6:
                 time.sleep(2)
         status, events = chat(http, client_id=client, session_id=sid, message=question, model=model)
+        if model != "offline" and events and events[-1].get("type") == "final" \
+                and events[-1].get("model_used") != model:
+            # Most likely the proxy's rate limit: TraceIT pauses live calls for 60 s after one. Wait that out
+            # and ask once more; a second fallback still fails the check below.
+            RETRIES.append(f"{client}/{step}")
+            time.sleep(65)
+            status, events = chat(http, client_id=client, session_id=sid, message=question, model=model)
         outputs.append(json.dumps(events, ensure_ascii=False))
         last = events[-1] if events else {}
         if not card.check("Answers stream and finish", f"{client}/{step}",
@@ -533,6 +541,8 @@ def main():
     header = [f"# TraceIT scorecard", "",
               f"{total - card.failures}/{total} checks passed · planner: {', '.join(models)} · "
               f"{len(described)} datasets", "",
+              *([f"Live turns asked a second time after a rate-limit fallback: {len(RETRIES)} "
+                 f"({', '.join(RETRIES)}).", ""] if RETRIES else []),
               "| Dataset | What it tests |", "|---|---|",
               *[f"| {client} | {text} |" for client, text in described.items()],
               *[f"| {client} | skipped: {text} |" for client, text in skipped.items()], ""]

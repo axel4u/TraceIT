@@ -6,7 +6,16 @@ Investigate Search cost per conversion with scoped Google Ads and GA4 fixtures. 
 
 ![TraceIT answering why Search CPA rose: the change split by campaign in a waterfall chart](docs/screenshot.png)
 
-<sub>Screenshot uses a fictional demo client, not the interview fixtures.</sub>
+![The start screen: every client ranked by urgency, with a tracking change flagged first](docs/board.png)
+
+<sub>Screenshots use fictional demo clients, not the interview fixtures.</sub>
+
+**At a glance**
+
+- **The brief.** `POST /chat` streams an investigation of last week's Search CPA for one client: the change split by campaign, each edit tested, causes labelled supported, ruled out or cannot be determined, a client-ready draft, and follow-ups that reuse the evidence. Every figure is computed and verified in code and cited to its source rows; the model never writes a number. A request for another client is refused with HTTP 403.
+- **Run it.** `pip install -r requirements.txt`, then `python -m uvicorn app:app --port 8080` and open http://localhost:8080. No API key is needed for the offline mode.
+- **Grade it on your data.** `python -m evals.scorecard --fixtures C:\your\fixtures` recomputes every expected figure from your raw files and grades TraceIT against them. See [Grade TraceIT on your own data](#grade-traceit-on-your-own-data).
+- **Beyond the brief.** A board of all clients ranked by urgency, a script that reproduces any answer's figures without TraceIT, reviewer approval of the client report, clients added from Google Ads and GA4 exports, and a connector-ready Google source whose only missing piece is API credentials.
 
 ## Run locally
 
