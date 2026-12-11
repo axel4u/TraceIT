@@ -860,7 +860,8 @@ export function connectInvestigation() {
             const repairNote = repair ? ' · code repaired by '+(modelNames.get(repair.model) || repair.model) : '';
             $('status').textContent = modelLabel ? 'Investigation saved · '+modelLabel+cost+repairNote
               : model === 'offline' ? 'Investigation saved · Offline analysis'
-              : liveModels ? 'Investigation saved · Live planner unavailable' : 'Investigation saved.';
+              : liveModels ? 'Investigation saved with offline analysis · Live planner unavailable: '+(result.planner_note || 'no reason given')+'.'
+              : 'Investigation saved.';
           } else if (result.type==='reply') {
             jump(message(result.text,'assistant',scope),'end');
             $('status').textContent='';
@@ -888,7 +889,9 @@ export function connectInvestigation() {
       }
     }
   }
-  async function restore() {
+  // lookup: the user asked for this session by ID (Open session). Otherwise only sessions this browser has
+  // used are fetched, so a brand-new session ID does not cost a request that can only answer 404.
+  async function restore(lookup=false) {
     const latest=++revision, scope=binding();
     currentScope = scope;
     showScope(scope);
@@ -914,6 +917,8 @@ export function connectInvestigation() {
     setBusy(false);
     inflight = null;
     renderRecent();
+    const known = recentList().some(item => item.client_id===scope.client_id && item.session_id===scope.session_id);
+    if (!lookup && !known) return;
     try {
       const response=await fetch(path(scope));
       if (latest!==revision) return;
@@ -1120,7 +1125,7 @@ export function connectInvestigation() {
   $('draft').onclick=()=>send('Draft the explanation for this week’s client report.');
   $('open').onclick=() => {
     $('settings').open=false;
-    restore();
+    restore(true);
   };
   $('new-session').onclick=() => {
     sessionInput.value=crypto.randomUUID().slice(0,12);

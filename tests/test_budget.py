@@ -41,3 +41,17 @@ def test_budget_endpoint_reports_unavailable_without_a_key(monkeypatch, tmp_path
     monkeypatch.setenv("LLM_API_KEY", "")
     with TestClient(create_app(root=tmp_path, database=str(tmp_path / "chat.sqlite3"))) as client:
         assert client.get("/budget").json() == {"available": False}
+
+
+def test_a_used_up_call_cap_is_named_instead_of_failing_silently(monkeypatch, tmp_path):
+    monkeypatch.setenv("LLM_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_MAX_CALLS", "0")
+    monkeypatch.setattr(investigation, "AsyncOpenAI", NoCalls)
+    from test_raw_data_edges import stats, write_client
+    write_client(tmp_path / "data", "shop", [(1, "Search - Shoes", "SEARCH",
+                                              lambda i: stats(100 if i < 7 else 130, 10))])
+    http = TestClient(create_app(tmp_path / "data", str(tmp_path / "chat.sqlite3")))
+    response = http.post("/chat", json=dict(client_id="shop", session_id="cap", model="gpt-4.1-mini",
+                                            message="Why did Search cost per conversion rise last week?"))
+    final = [line for line in response.text.splitlines() if '"final"' in line][-1]
+    assert '"model_used": null' in final and "LLM_MAX_CALLS" in final

@@ -190,6 +190,22 @@ class Store:
             db.execute("INSERT INTO llm_calls VALUES (?)",(now,))
             return True
 
+    def live_block(self):
+        """Why a live call cannot start now, in words for the status line; None when one could."""
+        now=time.time()
+        cap=min(60,max(0,int(os.getenv("LLM_MAX_CALLS","30"))))
+        with self.connect() as db:
+            total,recent=db.execute("SELECT COUNT(*), SUM(at>?) FROM llm_calls",(now-60,)).fetchone()
+            paused=db.execute("SELECT 1 FROM llm_backoff WHERE until_at>?",(now,)).fetchone()
+        if total>=cap:
+            return (f"this chat database has used its {cap} live calls (LLM_MAX_CALLS); "
+                    "start with a new CHAT_DB or raise LLM_MAX_CALLS, at most 60")
+        if paused:
+            return "the proxy rate-limited a call, so live calls pause for 60 seconds"
+        if (recent or 0)>=10:
+            return "10 live calls in the last minute, the proxy's limit"
+        return None
+
     def get(self,sid,client):
         with self.connect() as db:
             session=db.execute("SELECT * FROM sessions WHERE id=?",(sid,)).fetchone()
@@ -712,6 +728,8 @@ def create_app(root=None, database=None, planner_factory=Planner):
                            causes=run.causes,rejected=rejected,
                            activity=run.activity,report_saved=bool(saved),public=public,
                            model=model,model_used=used_model,
+                           planner_note=None if used_model or offline_only(model) else
+                               (store.live_block() or "the proxy did not answer, or the budget reserve was reached"),
                            llm_cost=round(sum(costs),6) if costs else None,llm_calls=len(costs),llm_steps=steps,
                            summary=brief_answer(run,review,request.message,answer))
                 if store.publish(request.session_id,revision,run.snapshot(),final,saved):

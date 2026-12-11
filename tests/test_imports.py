@@ -213,7 +213,8 @@ def test_zip_paths_are_never_used_and_unknown_files_are_refused(tmp_path):
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w") as z:
         z.writestr("../../evil.json", "{}")
-    result = upload(http, [("client.zip", archive.getvalue())], details("acme", "x"))
+    result = upload(http, [("client.zip", archive.getvalue())],
+                    dict(client_id="x", client_name="X", currency="USD", timezone="UTC"))
     assert not result["ok"] and "evil.json: not one of TraceIT's file names" in result["error"]
     assert not (tmp_path.parent / "evil.json").exists()
     assert http.post("/imports/../confirm").status_code == 404
