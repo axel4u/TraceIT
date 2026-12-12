@@ -43,6 +43,8 @@ It needs no API key and makes no LLM calls. For every client it recomputes the e
 
 Open http://localhost:8080. Without an API key, TraceIT runs in free offline mode, which covers every step below except the last one.
 
+On a browser's first visit, a short **Getting started** card above the message box walks through the key steps and ticks each one off as you do it. It shows once; reopen it from **Settings → Show guide**.
+
 1. **See which client needs you first.** The start screen lists every client's week, most urgent first: data that fails its checks, then tracking changes that make the weeks unlike, then material moves beyond normal variation, then the steady ones. Globex is flagged for a tracking change, Acme for a 37% rise, Initech as steady. **Monday digest** downloads the same list with what to tell each client.
 2. **Find the driver.** Select **Investigate** beside Acme. Acme’s Search CPA rose from USD 12.94 to USD 17.79. The chart splits the change by campaign, and every cause checked is labelled supported, ruled out or cannot be determined. Click any source label to see the rows and calculation behind a figure.
 3. **Test an explanation.** Ask “Was it Tuesday’s bidding change?” Cause Review compares the campaign before and after the edit, lists other edits in the same week, and says how far the data can support the conclusion.
