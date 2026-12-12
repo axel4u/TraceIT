@@ -242,6 +242,17 @@ button.link{min-height:0;padding:0;border:0;background:none;color:var(--signal-i
 .answer-details p{margin-top:10px;font-size:14px;color:var(--ink-2)}
 .answer-details p strong{color:var(--ink)}
 
+/* Public web context: visibly separate from the client's own data */
+.public-card{margin-top:18px;border:1px dashed var(--line);padding:12px 14px}
+.public-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.public-tag{font:400 11.5px var(--mono);letter-spacing:.04em;text-transform:uppercase;color:var(--tone)}
+.public-query{margin-top:6px;font-size:13px;color:var(--ink-2)}
+.public-card ul{margin:8px 0 0;padding:0;list-style:none}
+.public-card li{padding:8px 0;border-top:1px solid var(--line)}
+.public-card li a{font-size:14px;font-weight:550;color:var(--ink)}
+.public-host{margin-left:8px;font:400 11.5px var(--mono);color:var(--tone)}
+.public-card li p{margin:2px 0 0;font-size:13px;color:var(--ink-2);max-width:none}
+
 /* Causes checked */
 .causes{margin-top:18px;border:1px solid var(--line);background:var(--paper)}
 .causes>summary{list-style:none;display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:11px 14px;cursor:pointer}

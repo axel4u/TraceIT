@@ -429,6 +429,30 @@ export function connectInvestigation() {
     }
     return card;
   }
+  function publicCard(pub) {
+    // Public web results, kept apart from the client's data: separate card, labelled, no figures from it.
+    const card = make('section',undefined,'public-card');
+    const head = make('div',undefined,'public-head');
+    head.append(make('span','Public context','eyebrow'),make('span','Not client data','public-tag'));
+    card.append(head,make('p',pub.status+' · Query: '+pub.query,'public-query'));
+    if (pub.results?.length) {
+      const list = make('ul');
+      for (const item of pub.results) {
+        const li = make('li');
+        let url = null;
+        try { url = new URL(item.link); } catch { /* not a link */ }
+        if (url && (url.protocol === 'https:' || url.protocol === 'http:')) {
+          const a = make('a',item.title || url.hostname);
+          a.href = url.href; a.target = '_blank'; a.rel = 'noopener noreferrer';
+          li.append(a,make('span',url.hostname,'public-host'));
+        } else li.append(make('strong',item.title || 'Result'));
+        if (item.snippet) li.append(make('p',item.snippet));
+        list.append(li);
+      }
+      card.append(list);
+    }
+    return card;
+  }
   function plain(text) {
     return text.replace(/\s*\[[a-f0-9]{12}\]/g,'').replace(/\*\*/g,'').trim();
   }
@@ -449,6 +473,7 @@ export function connectInvestigation() {
       const analysisId = summary.focus?.startsWith('**Custom analysis') && summary.focus.match(/\[([a-f0-9]{12})\]/)?.[1];
       const analysis = analysisId && final?.analyses?.find(item => item.source === analysisId);
       if (analysis) article.append(analysisCard(analysis,scope));
+      else if (summary.focus?.startsWith('**Public context') && final?.public) article.append(publicCard(final.public));
       else if (summary.focus) article.append(paragraph(summary.focus,'answer-detail',seen));
       if (final?.causes?.length) article.append(causesCard(final.causes,scope));
       const takeaway = make('section',undefined,'takeaway');
@@ -1129,7 +1154,8 @@ export function connectInvestigation() {
   };
   $('new-session').onclick=() => {
     sessionInput.value=crypto.randomUUID().slice(0,12);
-    $('open').click();
+    $('settings').open=false;
+    restore();  // a fresh ID has nothing to look up on the server
     $('prompt').focus();
   };
   $('toggle-inspector').onclick=() => {
