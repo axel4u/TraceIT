@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react"
-import { ArrowUpRight, Mic, Settings2, Square, X } from "lucide-react"
+import { ArrowUpRight, Check, Mic, Settings2, Square, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
@@ -47,6 +47,7 @@ function Header() {
                 <label>Session ID <Input id="session" autoComplete="off" /></label>
                 <Button variant="outline" id="open">Open session</Button>
                 <Button variant="outline" id="new-session">New investigation</Button>
+                <Button variant="outline" id="show-guide">Show guide</Button>
               </div>
               <div className="recent hidden" id="recent-wrap">
                 <Separator />
@@ -169,9 +170,46 @@ function Intro() {
   )
 }
 
+const GUIDE_STEPS = [
+  { id: "investigate", text: "Run the sample investigation", action: "Investigate" },
+  { id: "evidence", text: "Click a grey source chip to see the rows behind a figure" },
+  { id: "followup", text: "Ask a follow-up, like “Was it the bidding change on Tuesday?”", action: "Ask it" },
+  { id: "refusal", text: "Switch the client in Settings, keep the session, and send a message: it is refused", action: "Open Settings" },
+]
+
+function Guide() {
+  // Shown on the first visit only; investigation.js ticks steps off and remembers that it was seen.
+  return (
+    <details className="guide hidden" id="guide">
+      <summary>
+        <span className="guide-title">Getting started</span>
+        <span className="guide-progress" id="guide-progress" />
+        <span className="guide-next" id="guide-next" />
+      </summary>
+      <ol className="guide-steps">
+        {GUIDE_STEPS.map((step, i) => (
+          <li key={step.id} data-step={step.id}>
+            <span className="guide-mark" aria-hidden>
+              <span className="guide-num">{i + 1}</span>
+              <Check className="guide-check" />
+            </span>
+            <span className="guide-text">{step.text}</span>
+            {step.action && <button type="button" className="guide-action" data-action={step.id}>{step.action}</button>}
+          </li>
+        ))}
+      </ol>
+      <div className="guide-foot">
+        <span>Reopen it any time from Settings.</span>
+        <button type="button" id="guide-hide" className="guide-action">Hide guide</button>
+      </div>
+    </details>
+  )
+}
+
 function Composer() {
   return (
     <div className="entry">
+      <Guide />
       <div id="starter" className="starter">
         <button type="button" id="sample">Investigate last week’s Search CPA</button>
       </div>

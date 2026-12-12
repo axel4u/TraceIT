@@ -21,6 +21,60 @@ export function connectInvestigation() {
   const savedTheme = localStorage.getItem('traceit-theme');
   themeSelect.value = ['light','dark','system'].includes(savedTheme) ? savedTheme : 'system';
 
+  // First-run guide. It opens on this browser's first visit only: "seen" is saved as soon as it shows,
+  // so a reload or a later visit never brings it back unless the user picks Settings → Show guide.
+  const GUIDE_KEY = 'traceit-guide:v1';
+  const guideEl = $('guide');
+  let guide;
+  try { guide = JSON.parse(localStorage.getItem(GUIDE_KEY)) || {}; } catch { guide = {}; }
+  guide = {seen: guide.seen === true, done: Array.isArray(guide.done) ? guide.done : []};
+  const saveGuide = () => localStorage.setItem(GUIDE_KEY, JSON.stringify(guide));
+  function renderGuide() {
+    const steps = [...guideEl.querySelectorAll('[data-step]')];
+    steps.forEach(li => { li.dataset.done = String(guide.done.includes(li.dataset.step)); });
+    const next = steps.find(li => li.dataset.done !== 'true');
+    $('guide-progress').textContent = steps.filter(li => li.dataset.done === 'true').length + ' of ' + steps.length;
+    $('guide-next').textContent = next ? 'Next: ' + next.querySelector('.guide-text').textContent
+      : 'All done. Hide the guide whenever you like.';
+  }
+  function showGuide() {
+    guideEl.classList.remove('hidden');
+    guideEl.open = true;
+    renderGuide();
+  }
+  function markGuide(step) {
+    if (guide.done.includes(step)) return;
+    guide.done.push(step);
+    saveGuide();
+    renderGuide();
+    if (step === 'investigate') guideEl.open = false;  // fold to its one-line summary once work starts
+  }
+  if (!guide.seen) {
+    guide.seen = true;
+    saveGuide();
+    showGuide();
+  }
+  guideEl.addEventListener('click', event => {
+    const button = event.target.closest('[data-action]');
+    if (!button) return;
+    const action = button.dataset.action;
+    if (action === 'investigate') $('sample').click();
+    if (action === 'followup') {
+      $('prompt').value = 'Was it the bidding change on Tuesday?';
+      $('prompt').focus();
+    }
+    if (action === 'refusal') {
+      $('settings').open = true;
+      $('client').focus();
+    }
+  });
+  $('guide-hide').addEventListener('click', () => guideEl.classList.add('hidden'));
+  $('show-guide').addEventListener('click', () => {
+    $('settings').open = false;
+    showGuide();
+    guideEl.scrollIntoView({block: 'nearest'});
+  });
+
   function applyTheme() {
     document.documentElement.dataset.theme =
       themeSelect.value === 'system' ? (systemDark.matches ? 'dark' : 'light') : themeSelect.value;
@@ -528,6 +582,7 @@ export function connectInvestigation() {
     $('scope-chip').textContent = scope.client_id ? 'Client · '+scope.client_id : '';
   }
   async function showEvidence(id, scope) {
+    markGuide('evidence');
     const panel = $('evidence');
     panel.dataset.selected = id;
     toggleInspector(true);
@@ -857,6 +912,7 @@ export function connectInvestigation() {
     noteRecent(scope,text);
     // A message sent while another runs takes over; say so on the question it replaced.
     if (inflight) inflight.append(make('p','Redirected: your next message took over this investigation.','redirected'));
+    const followup = Boolean(document.querySelector('#messages .message.assistant'));
     const asked = message(text,'user',scope);
     inflight = asked;
     jump(asked,'end');
@@ -879,6 +935,8 @@ export function connectInvestigation() {
           const result=JSON.parse(line);
           if (result.type==='final') {
             display(result,scope);
+            markGuide('investigate');
+            if (followup) markGuide('followup');
             const modelLabel = result.model_used && (modelNames.get(result.model_used) || result.model_used);
             const cost = result.llm_cost !== null && result.llm_cost !== undefined
               ? ' · '+result.llm_calls+' LLM call'+(result.llm_calls===1 ? '' : 's')+', $'+result.llm_cost.toFixed(4) : '';
@@ -893,6 +951,7 @@ export function connectInvestigation() {
             jump(message(result.text,'assistant',scope),'end');
             $('status').textContent='';
           } else if (['refused','error'].includes(result.type)) {
+            if (result.type==='refused') markGuide('refusal');
             jump(message(result.text,'error',scope),'end');
             $('status').textContent='';
           } else $('status').textContent=result.text;
