@@ -242,6 +242,9 @@ button.link{min-height:0;padding:0;border:0;background:none;color:var(--signal-i
 .answer-details p{margin-top:10px;font-size:14px;color:var(--ink-2)}
 .answer-details p strong{color:var(--ink)}
 
+/* A corrected premise: the first thing in the answer */
+.answer-premise{margin:0 0 16px;padding:10px 14px;border-left:3px solid var(--signal);background:var(--signal-soft);font-size:15px;color:var(--ink);max-width:none}
+
 /* Public web context: visibly separate from the client's own data */
 .public-card{margin-top:18px;border:1px dashed var(--line);padding:12px 14px}
 .public-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px}

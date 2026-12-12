@@ -63,6 +63,15 @@ def test_an_edit_that_did_not_happen_is_answered_directly(client):
 
 
 @requires_fixtures
+def test_a_wrong_direction_is_corrected_before_the_finding(client):
+    final = ask(client, "acme", "find-wrong-way", "Why did Search CPA fall last week?")
+    assert final["comparison"]["figures"]["percent"] > 5
+    premise = final["summary"]["premise"]
+    assert premise.startswith("**Premise check:** Search CPA rose") and "it did not fall" in premise
+    assert "Search - Generic" in final["summary"]["detail"]  # the finding itself is still shown in full
+
+
+@requires_fixtures
 def test_a_flat_week_corrects_the_premise(client):
     final = ask(client, "initech", "find-4", "Why did Search cost per conversion rise last week?")
     assert abs(final["comparison"]["figures"]["percent"]) < 5

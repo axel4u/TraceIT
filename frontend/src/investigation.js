@@ -469,6 +469,8 @@ export function connectInvestigation() {
       const seen = new Set();
       const head = make('header',undefined,'answer-head');
       head.append(make('span',final?.review ? 'Cause review' : 'Finding','eyebrow'),make('span',String(summary.periods || '').replace(/\d{4}-\d{2}-\d{2}/g,formatDay),'answer-period'));
+      // A question built on a wrong premise is corrected before anything else is shown.
+      if (summary.premise) article.append(paragraph(summary.premise,'answer-premise',seen));
       article.append(head,paragraph(summary.headline,'answer-headline',seen),paragraph(summary.detail,'answer-detail',seen));
       const analysisId = summary.focus?.startsWith('**Custom analysis') && summary.focus.match(/\[([a-f0-9]{12})\]/)?.[1];
       const analysis = analysisId && final?.analyses?.find(item => item.source === analysisId);

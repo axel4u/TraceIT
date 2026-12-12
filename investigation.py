@@ -159,9 +159,12 @@ def premise_note(message, figures):
     else:
         return None
     size = "only " if not material and (actual == "rose") == bool(asks_rise) else ""
+    asked = "rise" if asks_rise else "fall"
+    contradicted = (actual == "rose") != bool(asks_rise)
     return (f"Search CPA {size}{actual} {number(abs(pct))}% in this comparison"
             + ("" if material else f", below the {percent_label()} threshold TraceIT treats as a material weekly move")
-            + ".")
+            + (f"; it did not {asked}. The findings below explain why it {actual}." if contradicted and material
+               else "."))
 
 
 PUBLIC_QUERIES = {
@@ -687,8 +690,8 @@ def brief_answer(run, review, message, full_answer):
                   f"at its old CPA, Search CPA would be {currency} {number(held['held_cpa'])}. {sources}")
     takeaway = client_message(run, None) + " " + sources
     notes = getattr(run, "notes", {}) or {}
-    if notes.get("premise"):
-        detail = f"**Premise check:** {notes['premise']} {sources}"
+    # A wrong premise is corrected first, in its own field, so the finding's own detail line stays intact.
+    premise = f"**Premise check:** {notes['premise']} {sources}" if notes.get("premise") else None
     if notes.get("measurement"):
         finding = notes["measurement"][0]
         detail = (f"**Tracking change — {finding['verdict']}:** "
@@ -712,7 +715,7 @@ def brief_answer(run, review, message, full_answer):
     blocks = full_answer.split("\n\n")
     focus = next((line for label in selected for line in blocks if line.startswith(label)), None)
     focus = focus or next((line for line in blocks if line.startswith("**Custom analysis")), None)
-    return dict(headline=headline, detail=detail, takeaway=takeaway, periods=periods, focus=focus)
+    return dict(headline=headline, detail=detail, takeaway=takeaway, periods=periods, focus=focus, premise=premise)
 
 
 EDIT_GROUPS = (
